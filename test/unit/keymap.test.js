@@ -24,6 +24,8 @@ test('matchShortcut: atalhos de terminal, quick open, comandos e zoom', async ()
   assert.equal(matchShortcut(ev({ key: '<', code: 'IntlBackslash', ctrlKey: true })), null);
   assert.equal(matchShortcut(ev({ key: 'p', code: 'KeyP', ctrlKey: true })), 'palette.quickOpen');
   assert.equal(matchShortcut(ev({ key: 'P', code: 'KeyP', ctrlKey: true, shiftKey: true })), 'palette.commands');
+  assert.equal(matchShortcut(ev({ key: 'O', code: 'KeyO', ctrlKey: true, shiftKey: true })), 'palette.symbols');
+  assert.equal(matchShortcut(ev({ key: 'g', code: 'KeyG', ctrlKey: true })), 'editor.gotoLine');
   assert.equal(matchShortcut(ev({ key: 'w', code: 'KeyW', metaKey: true })), 'tab.close');
   assert.equal(matchShortcut(ev({ key: ',', code: 'Comma', ctrlKey: true })), 'settings.open');
   assert.equal(matchShortcut(ev({ key: '+', code: 'Equal', ctrlKey: true, shiftKey: true })), 'zoom.in');

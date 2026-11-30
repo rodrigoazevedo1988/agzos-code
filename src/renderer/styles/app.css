@@ -133,17 +133,7 @@ body {
 }
 .topbar-btn:hover { background: var(--hover); color: var(--fg); }
 
-#search {
-  background: var(--bg-soft2);
-  border: 1px solid var(--line);
-  color: var(--fg);
-  border-radius: 4px;
-  padding: 5px 10px;
-  font-size: 12px;
-  width: 360px;
-  outline: none;
-}
-#search:focus { border-color: var(--accent); }
+/* Barra central (Command Center): styles/command-center.css */
 
 /* -------------------------------------------------------------------------
    Main layout
@@ -1685,7 +1675,6 @@ body.perf-high .welcome-actions button { transition: all 0.1s; }
 body.has-menubar .topbar-title { display: none; }
 .topbar-left { min-width: 0; }
 .topbar-center { min-width: 0; }
-#search { max-width: 100%; min-width: 120px; }
 
 .mb-title {
   background: transparent;
