@@ -1,0 +1,273 @@
+/* ==========================================================================
+   Temas de ícones (1.2.1): ícones gerados por icon-themes/render.js
+   e galeria em Configurações → Aparência & Temas.
+   Usa só as variáveis do tema de cores (--fg, --bg, --accent…); não define cores de tema.
+   ========================================================================== */
+
+.tree-icon.ith {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.tree-icon.ith > svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  overflow: visible;
+}
+
+.tree-node .tree-icon.ith > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tab .tab-icon.ith > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tree-icon.ith-glow > svg {
+  filter: drop-shadow(0 0 1.6px currentColor);
+}
+
+.tree-icon.ith.emoji-icon {
+  font-size: 13px;
+}
+
+/* Etiqueta (pílula contornada com a sigla) */
+.tree-icon.ith-pill {
+  box-sizing: border-box;
+  height: 14px;
+  min-width: 26px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font: 700 8.5px/12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tree-node .tree-icon.ith-pill {
+  width: 30px;
+  height: 14px;
+  padding: 0 2px;
+}
+
+.tab .tab-icon.ith-pill {
+  height: 13px;
+  min-width: 22px;
+  width: auto;
+  font-size: 7.5px;
+  line-height: 11px;
+  padding: 0 3px;
+}
+
+/* Pastas em temas de etiqueta: mesmo espaço da etiqueta para alinhar os nomes */
+.tree-node .tree-icon.ith-pill:has(> svg) {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Galeria de temas de ícones (Configurações)
+   --------------------------------------------------------------------------- */
+.icon-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.icon-gallery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.icon-gallery-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.icon-gallery-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.icon-gallery-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.icon-gallery-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.icon-gallery-chip:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.icon-gallery-chip[aria-pressed="true"] {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.icon-gallery-count {
+  font-size: 11.5px;
+  color: var(--fg-mute);
+}
+
+.icon-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 10px;
+}
+
+.icon-gallery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.icon-gallery-card:hover {
+  border-color: var(--line-2);
+  background: var(--bg-soft2);
+}
+
+.icon-gallery-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.icon-gallery-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.icon-gallery-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.icon-gallery-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-gallery-card-style {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--fg-mute);
+}
+
+.icon-gallery-card-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--fg-dim);
+  min-height: 2.7em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.icon-gallery-tree {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 4px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.icon-gallery-row {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.icon-gallery-row .tree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.icon-gallery-row .tree-icon.ith-pill {
+  width: 30px;
+  height: 14px;
+}
+
+.icon-gallery-row .tree-icon.ith-pill:has(> svg) {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+.icon-gallery-row .tree-icon.svg-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.icon-gallery-row .tree-icon.emoji-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.icon-gallery-row .tree-badge {
+  width: auto;
+  min-width: 20px;
+}
+
+.icon-gallery-empty {
+  padding: 18px;
+  text-align: center;
+  color: var(--fg-mute);
+  font-size: 12px;
+}
