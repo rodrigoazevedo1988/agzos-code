@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.1 — 2026-11-30
+
+### Barra central (Command Center)
+
+- A barra de busca fica no centro do topo e traz as funções da paleta num menu logo abaixo dela: sem prefixo busca arquivos (recentes no topo), `>` comandos, `:` ir para linha, `@` símbolos do arquivo, `%` texto nos arquivos, `?` ajuda.
+- `Ctrl+P` (arquivos), `Ctrl+Shift+P` (comandos), `Ctrl+G` (linha) e `Ctrl+Shift+O` (símbolos) abrem a barra no modo certo.
+
+### Temas
+
+- 80 temas de cor: 40 famílias, cada uma em versão escura e clara — Agzos, Monokai, Terracota, Neon, Roxadão, Rosinha, Rosão, Espacial, Verde Alien, Oceano, Floresta, Café, Grafite, Ártico, Pôr do Sol, Aurora, Cereja, Lavanda, Menta, Areia, Vinho, Cobalto, Ouro, Carvão, Pêssego, Sakura, Cyberpunk, Matrix, Nórdico, Deserto, Tropical, Coral, Ameixa, Jade, Âmbar, Gelo, Vulcão, Noite Estrelada, Pastel e Oliva. Todos com contraste de leitura garantido.
+- Galeria com miniaturas em Configurações → Aparência & Temas, filtro Escuros/Claros e busca; "Preferências: Tema de Cor…" com prévia ao vivo (Esc desfaz); "Alternar entre claro e escuro"; "Seguir o sistema".
+- Personalização: cor de destaque própria, tamanho da fonte da interface, densidade e cantos (retos, suaves, arredondados).
+- Temas de ícones novos, com galeria e prévia ao vivo ("Preferências: Tema de Ícones…").
+
+### SSH
+
+- Escolher um host no botão remoto conecta e abre o navegador de pastas do servidor no Code (começa na sua home; digite `/var/www` e Enter para ir direto), com abrir aqui ou em nova janela e pastas recentes do host.
+- O terminal SSH virou ação secundária (botão no host ou `Ctrl+Enter`). Numa janela remota, o botão oferece "Abrir outra pasta neste servidor", "Novo terminal no servidor" e "Desconectar".
+
 ## 1.2.0 — 2026-11-17
 
 ### Pasta remota via SSH
