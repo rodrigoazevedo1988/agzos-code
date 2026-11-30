@@ -10,6 +10,7 @@ import { updateWindowTitle } from './window-title.js';
 import { renderTabs, focusTab } from './tabs.js';
 import { detectViewer, isViewerKind } from './viewers/detect.js';
 import { showViewer, hideViewer } from './viewers/index.js';
+import { attachMonaco, monacoThemeName, setTheme } from './theme-manager.js';
 
 const State = window.AgzosState;
 
@@ -43,55 +44,8 @@ function loadMonaco() {
       window.require.config({ paths: { vs: 'vendor/monaco/vs' } });
       window.require(['vs/editor/editor.main'], () => {
         monaco = window.monaco;
-        // Tema Agzos Dark
-        monaco.editor.defineTheme('agzos-dark', {
-          base: 'vs-dark',
-          inherit: true,
-          rules: [
-            { token: 'comment', foreground: '6A6A6A', fontStyle: 'italic' },
-            { token: 'keyword', foreground: 'D10A11' },
-            { token: 'string', foreground: '9ECE6A' },
-            { token: 'number', foreground: 'FF9E64' },
-            { token: 'type', foreground: '7DCFFF' },
-            { token: 'function', foreground: '7AA2F7' },
-          ],
-          colors: {
-            'editor.background': '#0E0E0E',
-            'editor.foreground': '#E8E8E8',
-            'editorLineNumber.foreground': '#5A5A5A',
-            'editorLineNumber.activeForeground': '#D10A11',
-            'editor.selectionBackground': '#D10A1133',
-            'editor.lineHighlightBackground': '#181818',
-            'editorCursor.foreground': '#D10A11',
-            'editorIndentGuide.background1': '#1F1F1F',
-            'editorBracketMatch.background': '#2A2A2A',
-            'editorWidget.background': '#181818',
-            'editorWidget.border': '#2E2E2E',
-            'editorSuggestWidget.background': '#181818',
-            'editorSuggestWidget.border': '#2E2E2E',
-            'editorSuggestWidget.selectedBackground': '#D10A11',
-            'scrollbarSlider.background': '#2E2E2E80',
-            'scrollbarSlider.hoverBackground': '#3A3A3A',
-            'scrollbarSlider.activeBackground': '#D10A11',
-          },
-        });
-        monaco.editor.defineTheme('agzos-light', {
-          base: 'vs',
-          inherit: true,
-          rules: [
-            { token: 'comment', foreground: '888888', fontStyle: 'italic' },
-            { token: 'keyword', foreground: 'D10A11' },
-            { token: 'string', foreground: '2E7D32' },
-          ],
-          colors: {
-            'editor.background': '#FFFFFF',
-            'editor.foreground': '#1A1A1A',
-            'editorLineNumber.foreground': '#999999',
-            'editorLineNumber.activeForeground': '#D10A11',
-            'editorCursor.foreground': '#D10A11',
-            'editor.selectionBackground': '#D10A1122',
-          },
-        });
+        // Temas: definidos pelo theme-manager a partir do registro (themes/registry.js)
+        attachMonaco(monaco);
         resolve(monaco);
       });
     };
@@ -113,7 +67,7 @@ export async function setupEditor() {
   activeEditor = monaco.editor.create(host, {
     value: '',
     language: 'plaintext',
-    theme: themeIdToMonaco(State.settings.theme),
+    theme: monacoThemeName(),
     automaticLayout: true,
     minimap: { enabled: edCfg.minimap !== false, scale: 1, renderCharacters: false },
     fontSize: State.settings.fontSize || 14,
@@ -468,11 +422,9 @@ export function setFormatOnSaveCheck(fn) {
 }
 export function getMonaco() { return monaco; }
 
+/** Compatibilidade: escolher tema passa pelo theme-manager (CSS, Monaco e terminal juntos). */
 export function applyTheme(themeName) {
-  if (!monaco) return;
-  monaco.editor.setTheme(themeIdToMonaco(themeName));
-  State.settings.theme = themeName;
-  window.agzos.settings.save(State.settings);
+  return setTheme(themeName);
 }
 
 export function applyFontSize(size) {
@@ -641,11 +593,6 @@ function langLabel(lang) {
     shell: 'Shell', yaml: 'YAML', plaintext: 'Texto Simples',
   };
   return m[lang] || lang;
-}
-
-function themeIdToMonaco(name) {
-  if (name === 'agzos-light') return 'agzos-light';
-  return 'agzos-dark';
 }
 
 function basename(p) {
