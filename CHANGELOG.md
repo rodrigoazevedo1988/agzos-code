@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 — 2026-11-30
+
+### Correções
+
+- SSH: com o agente SSH parado (no Windows, o serviço "OpenSSH Authentication Agent" vem desligado por padrão) a conexão falhava com "Failed to connect to agent" mesmo havendo chave em `~/.ssh`. Agora o app testa o agente antes; se ele não responde ou não tem chaves, usa direto as chaves de `~/.ssh` (e, por último, a senha).
+
 ## 1.2.1 — 2026-11-30
 
 ### Barra central (Command Center)

@@ -237,3 +237,16 @@ test('keyboard-interactive: cancelar um prompt encerra com cancelled', async () 
   assert.equal(handler.cancelled(), true);
   assert.equal(await nextFrom(handler, KI_ONLY), false);
 });
+
+test('probeAgent: erro, sem chaves e tempo esgotado → false; com chaves → true', async () => {
+  const { probeAgent, dropUnusableAgents } = require('../../src/main/remote/auth');
+  const fake = (impl) => () => ({ getIdentities: impl });
+  assert.equal(await probeAgent('x', { create: fake((cb) => cb(new Error('Failed to connect to agent'))) }), false);
+  assert.equal(await probeAgent('x', { create: fake((cb) => cb(null, [])) }), false);
+  assert.equal(await probeAgent('x', { create: fake(() => {}), timeoutMs: 30 }), false);
+  assert.equal(await probeAgent('x', { create: () => { throw new Error('sem pageant'); } }), false);
+  assert.equal(await probeAgent('x', { create: fake((cb) => cb(null, [{ type: 'ssh-ed25519' }])) }), true);
+  const order = [{ type: 'agent', agent: 'a' }, { type: 'agent', agent: 'b' }, { type: 'key', path: '/k' }, { type: 'password' }];
+  const kept = await dropUnusableAgents(order, { probe: async (a) => a === 'b' });
+  assert.deepEqual(kept.map((m) => m.agent || m.type), ['b', 'key', 'password']);
+});
