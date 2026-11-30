@@ -1,9 +1,11 @@
 /**
- * Atalho SSH (1.1.0): botão remoto na status bar, seletor de conexão e
- * comandos da paleta. Conectar = sessão de terminal com o `ssh` do sistema
- * (ver createTerminal({ ssh }) em terminal.js e term:create no main).
+ * Botão remoto `><` da status bar, seletor de conexão e comandos da paleta.
  *
- * "Abrir pasta remota via SSH" (1.2.0): remote.js (SFTP + provider no main).
+ * 1.2.1 (como o Remote-SSH do VS Code): escolher um host conecta (SSH/SFTP,
+ * remote.js) e abre o navegador de pastas na home do usuário. O terminal SSH
+ * (cliente `ssh` do sistema, createTerminal({ ssh })) é a ação secundária: botão
+ * no item do host ou Ctrl+Enter; o perfil "SSH…" do terminal abre o seletor em
+ * modo terminal. Com a janela numa pasta remota, as ações do servidor vêm primeiro.
  */
 
 import { toast } from './toast.js';
@@ -55,21 +57,46 @@ async function hasWslProfile() {
   }
 }
 
-/** Seletor "Selecione uma opção para abrir uma conexão remota". */
-export async function openRemotePicker() {
+const remoteMod = () => import('./remote.js');
+
+/** Pasta remota aberta nesta janela → { authority, label } (ou null). */
+function currentRemote() {
+  const root = window.AgzosState?.workspaceRoot;
+  if (typeof root !== 'string' || !root.startsWith('ssh://')) return null;
+  const authority = root.slice(6).split('/')[0];
+  return authority ? { authority, label: workspaceHost() || authority } : null;
+}
+
+/**
+ * Seletor "Selecione uma opção para abrir uma conexão remota".
+ * mode 'folder' (padrão, botão `><`): host → conecta → navegador de pastas.
+ * mode 'terminal' (perfil "SSH…"): host → terminal SSH.
+ */
+export async function openRemotePicker({ mode = 'folder' } = {}) {
+  const terminalMode = mode === 'terminal';
   const [{ hosts, sshAvailable }, hasWsl] = await Promise.all([loadHosts(), hasWslProfile()]);
+  const remote = terminalMode ? null : currentRemote();
   const actions = {
-    connect: () => promptConnect({ sshAvailable }),
-    add: () => promptAddHost({ sshAvailable }),
+    connect: () => promptConnect({ sshAvailable, mode }),
+    add: () => promptAddHost({ sshAvailable, mode }),
     config: () => openSshConfig(),
-    folder: () => import('./remote.js').then((m) => m.openRemoteFolderFlow()),
     wsl: () => terminal().then((m) => m.createTerminal({ profileId: 'wsl' })),
+    'remote:open-folder': () => remoteMod().then((m) => m.browseCurrentServer()),
+    'remote:new-terminal': () => terminal().then((m) => m.createTerminal()),
+    'remote:disconnect': () => remoteMod().then((m) => m.disconnectCurrent()),
   };
-  const items = remotePickerItems({ hosts, hasWsl }).map((it) => ({
-    ...it,
-    run: it.host ? () => connect({ alias: it.host.host }, { sshAvailable }) : actions[it.id],
-  }));
-  showPicker({ title: PICKER_TITLE, items });
+  const openTerminal = (alias) => () => connect({ alias }, { sshAvailable });
+  const items = remotePickerItems({ hosts, hasWsl, remote, mode }).map((it) => {
+    if (!it.host) return { ...it, run: actions[it.id] };
+    const alias = it.host.host;
+    if (terminalMode) return { ...it, run: openTerminal(alias) };
+    return {
+      ...it,
+      run: () => remoteMod().then((m) => m.connectAndBrowse(alias)),
+      buttons: (it.buttons || []).map((b) => ({ ...b, run: openTerminal(alias) })),
+    };
+  });
+  showPicker({ title: terminalMode ? 'Abrir terminal SSH em…' : PICKER_TITLE, items });
 }
 
 async function validateTarget(text) {
@@ -78,21 +105,26 @@ async function validateTarget(text) {
   return t;
 }
 
-export async function promptConnect({ sshAvailable } = {}) {
+export async function promptConnect({ sshAvailable, mode = 'folder' } = {}) {
+  const terminalMode = mode === 'terminal';
+  let typed = '';
   const target = await openGitDialog({
     id: 'ssh-connect-dialog',
     title: 'Conectar a um host SSH',
     icon: 'chevrons-left-right',
-    description: 'Abre um terminal com o cliente ssh do sistema.',
+    description: terminalMode
+      ? 'Abre um terminal com o cliente ssh do sistema.'
+      : 'Conecta por SSH/SFTP e abre o navegador de pastas do servidor.',
     submitLabel: 'Conectar',
     fields: [{ name: 'target', type: 'text', label: 'Destino', placeholder: 'usuario@host:22', required: true, autofocus: true, hint: TARGET_HINT }],
-    onSubmit: ({ target: text }) => validateTarget(text),
+    onSubmit: ({ target: text }) => { typed = String(text || '').trim(); return validateTarget(text); },
   });
   if (!target) return null;
+  if (!terminalMode) return remoteMod().then((m) => m.connectAndBrowse(typed));
   return connect(target, { sshAvailable });
 }
 
-export async function promptAddHost({ sshAvailable } = {}) {
+export async function promptAddHost({ sshAvailable, mode = 'folder' } = {}) {
   const res = await openGitDialog({
     id: 'ssh-add-host-dialog',
     title: 'Adicionar novo host SSH',
@@ -123,6 +155,7 @@ export async function promptAddHost({ sshAvailable } = {}) {
   });
   if (!res) return null;
   toast(`Host ${res.alias} adicionado ao ~/.ssh/config.`, 'success', 2500);
+  if (mode !== 'terminal') return remoteMod().then((m) => m.connectAndBrowse(res.alias));
   return connect({ alias: res.alias }, { sshAvailable });
 }
 
@@ -168,6 +201,7 @@ export function setupSsh() {
   }
   registerCommands([
     { id: 'ssh.connect', label: 'SSH: Conectar ao Host…', run: () => openRemotePicker() },
+    { id: 'ssh.openTerminal', label: 'SSH: Abrir Terminal SSH…', run: () => openRemotePicker({ mode: 'terminal' }) },
     { id: 'ssh.addHost', label: 'SSH: Adicionar Novo Host…', run: () => promptAddHost() },
     { id: 'ssh.openConfig', label: 'SSH: Abrir Configuração SSH', run: () => openSshConfig() },
   ]);

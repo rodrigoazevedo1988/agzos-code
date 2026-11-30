@@ -12,21 +12,39 @@ export function hostDescription(h) {
 
 /**
  * Itens do seletor "Selecione uma opção para abrir uma conexão remota".
- * Cada item: { id, label, description?, icon, disabled?, badge? } — o chamador põe o `run`.
+ * Cada item: { id, label, description?, icon, buttons?, host? } — o chamador põe o `run`.
+ *
+ * mode 'folder' (botão `><`, padrão): escolher um host conecta e abre o navegador de
+ *   pastas; o terminal SSH é o botão secundário do host (Ctrl+Enter). Com a janela
+ *   numa pasta remota (`remote` = { authority, label }), as ações do servidor vêm primeiro.
+ * mode 'terminal' (perfil "SSH…" do terminal): escolher um host abre o terminal SSH.
  */
-export function remotePickerItems({ hosts = [], hasWsl = false } = {}) {
-  const items = hosts.map((h) => ({
-    id: `host:${h.host}`,
-    label: h.host,
-    description: hostDescription(h),
-    icon: 'server',
-    host: h,
-  }));
+export function remotePickerItems({ hosts = [], hasWsl = false, remote = null, mode = 'folder' } = {}) {
+  const terminalMode = mode === 'terminal';
+  const items = [];
+  if (remote && !terminalMode) {
+    const name = remote.label || remote.authority;
+    items.push(
+      { id: 'remote:open-folder', label: 'Abrir outra pasta neste servidor', description: name, icon: 'folder-open' },
+      { id: 'remote:new-terminal', label: 'Novo terminal no servidor', description: name, icon: 'square-terminal' },
+      { id: 'remote:disconnect', label: 'Desconectar', description: `Fecha a pasta de ${name} e volta para a janela local`, icon: 'unplug' },
+    );
+  }
+  for (const h of hosts) {
+    const item = {
+      id: `host:${h.host}`,
+      label: h.host,
+      description: hostDescription(h),
+      icon: 'server',
+      host: h,
+    };
+    if (!terminalMode) item.buttons = [{ id: 'terminal', icon: 'square-terminal', title: 'Abrir terminal SSH (Ctrl+Enter)' }];
+    items.push(item);
+  }
   items.push(
-    { id: 'connect', label: 'Conectar a um host…', description: 'usuario@host[:porta]', icon: 'plug' },
+    { id: 'connect', label: 'Conectar a um host…', description: terminalMode ? 'usuario@host[:porta] — abre um terminal' : 'usuario@host[:porta]', icon: 'plug' },
     { id: 'add', label: 'Adicionar novo host SSH…', description: 'Grava no ~/.ssh/config e conecta', icon: 'plus' },
     { id: 'config', label: 'Abrir arquivo de configuração SSH', description: '~/.ssh/config', icon: 'file-cog' },
-    { id: 'folder', label: 'Abrir pasta remota via SSH', description: 'Explorer, editor, terminal e Git no host', icon: 'folder-closed' },
   );
   if (hasWsl) items.push({ id: 'wsl', label: 'Abrir terminal WSL', description: 'Windows Subsystem for Linux', icon: 'server' });
   return items;

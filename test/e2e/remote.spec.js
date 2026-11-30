@@ -47,10 +47,10 @@ async function launch(home) {
   });
 }
 
+// 1.2.1: escolher o host no botão `><` conecta e abre o navegador de pastas.
 async function pickHost(page, alias) {
   await page.click('#status-remote-host');
-  await page.locator('li[data-pick-id="folder"]').click();
-  await page.locator(`li[data-pick-id="remote-host:${alias}"]`).click();
+  await page.locator(`li[data-pick-id="host:${alias}"]`).click();
 }
 
 test('pasta remota: host desconhecido, explorer, editar/salvar, imagem, busca, Quick Open, mudança externa e queda', async () => {
@@ -67,9 +67,9 @@ test('pasta remota: host desconhecido, explorer, editar/salvar, imagem, busca, Q
     await expect(hk).toContainText(kh.fingerprint(server.hostPublic));
     await hk.locator('button[type="submit"]').click();
     // Navegador de pastas (SFTP): entra em proj e abre aqui.
-    await page.locator('li[data-pick-id="remote-dir:proj"]').click();
-    await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', new RegExp(`SSH: fixture — ${proj.replace(/[/.]/g, '\\$&')}`));
-    await page.locator('li[data-pick-id="remote-open-here"]').click();
+    await page.locator('#remote-browser-list li[data-name="proj"]').click();
+    await expect(page.locator('#remote-browser')).toHaveAttribute('data-path', proj);
+    await page.locator('#remote-browser-open').click();
     const rootUri = `ssh://fixture${proj}`;
     await expect.poll(() => page.evaluate(() => window.AgzosState.workspaceRoot)).toBe(rootUri);
     // known_hosts gravado.
@@ -273,7 +273,7 @@ test('pasta remota: senha pedida em diálogo e "Lembrar" grava no cofre', async 
     await dlg.locator('input[type="password"]').fill('abc123');
     await dlg.locator('input[type="checkbox"]').check();
     await dlg.locator('button[type="submit"]').click();
-    await expect(page.locator('li[data-pick-id="remote-dir:proj"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#remote-browser-list li[data-name="proj"]')).toBeVisible({ timeout: 15000 });
     await page.keyboard.press('Escape');
     const secrets = JSON.parse(fs.readFileSync(path.join(userData, 'secrets.json'), 'utf8'));
     expect(Object.keys(secrets)).toContain(`ssh.ana@127.0.0.1:${server.port}`);

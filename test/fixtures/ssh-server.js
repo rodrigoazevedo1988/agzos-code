@@ -10,6 +10,7 @@
  * - exec: `/bin/sh -c <comando>` com cwd = root e HOME = root; cada comando fica em
  *   `execLog` (os testes conferem aspas e ausência de token).
  * - shell: `/bin/sh -i` sem pty.
+ * - allowSftp: false recusa o subsystem sftp (servidor sem SFTP).
  * - dropAll() derruba as conexões; stopListening()/listen() simulam o host fora do ar.
  */
 
@@ -36,6 +37,7 @@ function createSshServer({
   hostKey = generateKey().private,
   extraHostKeys = [],
   allowShell = true,
+  allowSftp = true,
 } = {}) {
   if (!root) throw new Error('root obrigatório');
   const realRoot = fs.realpathSync(root);
@@ -259,7 +261,7 @@ function createSshServer({
         session.on('env', (acc, _rej, info) => { env[info.key] = info.val; envLog.push(info); acc?.(); });
         session.on('pty', (acc) => acc?.());
         session.on('window-change', (acc) => acc?.());
-        session.on('sftp', (acc) => setupSftp(acc()));
+        session.on('sftp', (acc, rej) => (allowSftp ? setupSftp(acc()) : rej()));
         session.on('exec', (acc, _rej, info) => {
           execLog.push(info.command);
           runProcess(acc(), '/bin/sh', ['-c', info.command], env);

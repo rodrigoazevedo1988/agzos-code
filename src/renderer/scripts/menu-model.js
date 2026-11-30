@@ -231,7 +231,7 @@ export const MENUS = [
       { id: 'go.file', label: 'Ir para Arquivo…', accel: 'Ctrl+P', run: 'go.quickOpen' },
       soon('go.workspaceSymbol', 'Ir para Símbolo no Workspace…', 'Requer um servidor de linguagem (LSP)'),
       SEP,
-      monaco('go.symbol', 'Ir para Símbolo no Editor…', 'editor.action.quickOutline', 'Ctrl+Shift+O'),
+      { id: 'go.symbol', label: 'Ir para Símbolo no Editor…', accel: 'Ctrl+Shift+O', run: 'editor.gotoSymbol', enabled: hasEditor },
       monaco('go.definition', 'Ir para Definição', 'editor.action.revealDefinition', 'F12'),
       monaco('go.declaration', 'Ir para Declaração', 'editor.action.revealDeclaration'),
       monaco('go.typeDefinition', 'Ir para Definição de Tipo', 'editor.action.goToTypeDefinition'),

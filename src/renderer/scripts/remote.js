@@ -5,15 +5,15 @@
  *   "Lembrar no cofre do sistema" e confirmação de host key desconhecida.
  * - Host key divergente: aviso de possível ataque, só com "Fechar" (sem continuar).
  * - Faixa no topo quando a conexão cai: reconexão automática e botão "Reconectar".
- * - "Abrir pasta remota via SSH": host → navegador de pastas (SFTP) → abrir aqui ou
- *   em nova janela. Título e status bar mostram `SSH: <host>`.
+ * - Escolher um host no botão `><` (ssh.js): conecta → navegador de pastas
+ *   (remote-browser.js) → abrir aqui ou em nova janela. Título e status bar
+ *   mostram `SSH: <host>`. "Desconectar" fecha a pasta e a conexão.
  * - Arquivos remotos abertos: mudança externa conferida por stat a cada 5 s.
  */
 
 import { toast } from './toast.js';
 import { openGitDialog } from './git-dialog.js';
-import { showPicker } from './command-palette.js';
-import { isRemotePath, remoteAuthority, remoteFolderLabel } from './remote-paths.js';
+import { isRemotePath, remoteAuthority, remotePathPart, remoteFolderLabel } from './remote-paths.js';
 
 const api = () => window.agzos?.remote;
 const State = window.AgzosState;
@@ -156,73 +156,58 @@ function renderState(st) {
 }
 
 /* --------------------------------------------------------------------------
-   Abrir pasta remota
+   Abrir pasta remota (1.2.1: escolher o host no botão `><` → conecta → navegador)
    -------------------------------------------------------------------------- */
-const TARGET_HINT = 'usuario@host ou usuario@host:porta';
 const connected = new Map(); // authority → { label, home, homeUri }
 
-async function loadHosts() {
-  try {
-    const res = await window.agzos?.ssh?.hosts();
-    return Array.isArray(res?.hosts) ? res.hosts : [];
-  } catch {
-    return [];
-  }
-}
-
-async function promptTarget() {
-  return openGitDialog({
-    id: 'remote-target-dialog',
-    title: 'Abrir pasta remota via SSH',
-    icon: 'server',
-    description: 'Conecta por SSH/SFTP (chaves do ~/.ssh e agente SSH primeiro; senha se o host pedir).',
-    submitLabel: 'Conectar',
-    fields: [{ name: 'target', type: 'text', label: 'Destino', placeholder: 'usuario@host:22', required: true, autofocus: true, hint: TARGET_HINT }],
-    onSubmit: async ({ target }) => {
-      const t = await window.agzos?.ssh?.parseTarget(String(target || ''));
-      if (!t) throw new Error(`Formato inválido. Use ${TARGET_HINT}.`);
-      return String(target).trim();
-    },
-  });
-}
-
-/** Seletor de host → conecta → navegador de pastas. */
+/** Compatibilidade (paleta/testes antigos): o seletor do botão remoto já abre pastas. */
 export async function openRemoteFolderFlow() {
-  const hosts = await loadHosts();
-  const items = hosts.map((h) => ({
-    id: `remote-host:${h.host}`,
-    label: h.host,
-    description: h.hostName ? `${h.user ? `${h.user}@` : ''}${h.hostName}${h.port ? `:${h.port}` : ''}` : '',
-    icon: 'server',
-    run: () => connectAndBrowse(h.host),
-  }));
-  items.push({
-    id: 'remote-host:typed', label: 'Digitar destino…', description: TARGET_HINT, icon: 'plug',
-    run: async () => { const t = await promptTarget(); if (t) await connectAndBrowse(t); },
-  });
-  showPicker({ title: 'Escolha o host da pasta remota', items });
+  const m = await import('./ssh.js');
+  return m.openRemotePicker();
 }
 
-async function connectAndBrowse(target) {
+/**
+ * Conecta (diálogos de host key/senha do main) e abre o navegador de pastas na
+ * home do usuário no servidor. target: alias do ~/.ssh/config ou usuario@host[:porta].
+ */
+export async function connectAndBrowse(target) {
   toast(`Conectando a ${target}…`, 'info', 2000);
   const res = await connectRemote(target);
-  if (!res) return;
+  if (!res) return null;
   connected.set(res.authority, res);
-  await browse(res.authority, res.home);
+  return browseRemote(res.authority, res.home || '~');
 }
 
-async function browse(authority, dir) {
-  const res = await api()?.browse(authority, dir);
-  if (!res?.ok) { toast(res?.error || 'Não foi possível listar a pasta remota.', 'error', 6000); return; }
-  const items = [
-    { id: 'remote-open-here', label: `Abrir esta pasta: ${res.path}`, description: 'Nesta janela', icon: 'folder-open', run: () => openRemoteFolder(res.uri) },
-    { id: 'remote-open-new', label: 'Abrir em nova janela', description: res.path, icon: 'app-window', run: () => api()?.openInNewWindow(res.uri) },
-  ];
-  if (res.parent) items.push({ id: 'remote-up', label: '..', description: 'Pasta acima', icon: 'arrow-up', run: () => browse(authority, res.parent) });
-  for (const d of res.dirs) {
-    items.push({ id: `remote-dir:${d.name}`, label: d.name, description: '', icon: 'folder-closed', run: () => browse(authority, d.path) });
-  }
-  showPicker({ title: `SSH: ${connected.get(authority)?.label || authority} — ${res.path}`, items });
+/** Navegador de pastas de um host já conectado nesta janela. */
+export async function browseRemote(authority, start = '~') {
+  const { openRemoteBrowser } = await import('./remote-browser.js');
+  const info = connected.get(authority);
+  return openRemoteBrowser({ authority, label: info?.label || authority, start, home: info?.home || null });
+}
+
+/**
+ * "Abrir outra pasta neste servidor": reconecta se preciso e abre o navegador
+ * na pasta-mãe da pasta atual.
+ */
+export async function browseCurrentServer() {
+  const root = State.workspaceRoot;
+  if (!isRemotePath(root) || !(await ensureConnectedFor(root))) return null;
+  const p = remotePathPart(root) || '/';
+  const start = p === '/' ? '/' : (p.replace(/\/+$/, '').replace(/\/[^/]*$/, '') || '/');
+  return browseRemote(remoteAuthority(root), start);
+}
+
+/** "Desconectar": fecha a pasta remota (abas pedem confirmação) e encerra a conexão. */
+export async function disconnectCurrent() {
+  const root = State.workspaceRoot;
+  if (!isRemotePath(root)) return false;
+  const authority = remoteAuthority(root);
+  const ft = await import('./file-tree.js');
+  if (!(await ft.closeWorkspace())) return false;
+  try { await api()?.disconnect(authority); } catch { /* já caiu */ }
+  connected.delete(authority);
+  toast(`Desconectado de ${remoteFolderLabel(root, connected).host}.`, 'info', 2000);
+  return true;
 }
 
 /** Garante a conexão desta janela com o host de uma URI ssh:// (recentes, nova janela). */
@@ -298,6 +283,8 @@ export function setupRemote() {
     connect: connectRemote,
     openFolder: openRemoteFolder,
     openFlow: openRemoteFolderFlow,
+    connectAndBrowse,
+    browse: browseRemote,
     pollNow: pollExternalChanges,
   };
   // Janela aberta por "Abrir em nova janela": conecta aqui e abre a pasta.
