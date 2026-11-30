@@ -21,7 +21,8 @@
 import { toast } from './toast.js';
 import { lucideIcon } from './lucide.js';
 import { perfLabel } from './labels.js';
-import { applyTheme, applyFontSize, applyEditorSettings } from './editor.js';
+import { applyFontSize, applyEditorSettings } from './editor.js';
+import { setTheme, applyAppearance, APPEARANCE_DEFAULTS } from './theme-manager.js';
 import { applyTerminalFontSize } from './terminal.js';
 import { matchShortcut } from './keymap.js';
 import { clampNumber, resetModalOwnedSettings } from './ui-utils.js';
@@ -30,6 +31,7 @@ const State = window.AgzosState;
 
 const DEFAULTS = {
   theme: 'agzos-dark',
+  appearance: { ...APPEARANCE_DEFAULTS },
   iconTheme: 'lucide-color',
   performanceMode: 'balanced',
   telemetry: false,
@@ -160,18 +162,49 @@ const SETTINGS_DEF = [
   {
     key: 'theme',
     title: 'Workbench: Color Theme',
-    desc: 'Define o tema visual geral da interface e do editor de código.',
-    categories: ['commonlyUsed', 'appearance'],
+    desc: 'Define o tema visual geral da interface, do editor e do terminal. Em Aparência & Temas há a galeria com prévia.',
+    categories: ['commonlyUsed'],
+    type: 'select',
+    options: (window.AgzosThemes?.THEMES || []).map((t) => ({ value: t.id, label: t.id === 'agzos-dark' ? `${t.label} (Padrão)` : t.label })),
+    apply: (val) => setTheme(val),
+  },
+  {
+    key: 'appearance.uiFontSize',
+    title: 'Interface: Tamanho da Fonte',
+    desc: 'Tamanho do texto da interface (árvore, abas, listas), em pixels. O editor tem o seu próprio tamanho.',
+    categories: ['appearance'],
+    section: 'Interface',
+    type: 'number',
+    min: 11,
+    max: 18,
+    apply: () => applyAppearance(),
+  },
+  {
+    key: 'appearance.density',
+    title: 'Interface: Densidade',
+    desc: 'Compacta mostra mais itens por tela; confortável dá mais respiro.',
+    categories: ['appearance'],
+    section: 'Interface',
     type: 'select',
     options: [
-      { value: 'agzos-dark', label: 'Agzos Dark (Padrão Oficial)' },
-      { value: 'agzos-light', label: 'Agzos Light' },
-      { value: 'monokai', label: 'Monokai' },
+      { value: 'comfortable', label: 'Confortável' },
+      { value: 'compact', label: 'Compacta' },
     ],
-    apply: (val) => {
-      applyTheme(val);
-      document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${val}`;
-    },
+    apply: () => applyAppearance(),
+  },
+  {
+    key: 'appearance.radius',
+    title: 'Interface: Cantos',
+    desc: 'Raio dos cantos de botões, campos, cartões e listas.',
+    categories: ['appearance'],
+    section: 'Interface',
+    type: 'select',
+    options: [
+      { value: 'square', label: 'Retos' },
+      { value: 'soft', label: 'Suaves (padrão)' },
+      { value: 'round', label: 'Arredondados' },
+    ],
+    apply: () => applyAppearance(),
     inlineErrors: { enabled: true, severities: ['error', 'warning'], onlyCursorLine: false },
     prettyErrors: { enabled: true },
     highlighter: { enabled: true, tags: ['!=#FF5252', '?=#4FC3F7', 'TODO=#FF9800', 'FIXME=#FF9800', '*=#98C379', '//=#7A7A7A'] },
@@ -1082,6 +1115,11 @@ function renderContentHtml() {
     items = items.filter((item) => item.categories.includes(activeCategory));
   }
 
+  // Aparência: galeria de temas antes dos itens (montada por theme-settings.js)
+  const prefixHtml = !query && activeCategory === 'appearance'
+    ? '<div class="settings-section-card theme-gallery-card" id="theme-gallery-host"></div>'
+    : '';
+
   // Seções especiais extras para IA, Git, OTA e Privacidade quando na aba específica ou sem busca restrita
   let extraHtml = '';
   if (!query && activeCategory === 'ai') {
@@ -1100,7 +1138,7 @@ function renderContentHtml() {
       + '<div id="snippets-vars-host"></div></div>';
   }
 
-  if (items.length === 0 && !extraHtml) {
+  if (items.length === 0 && !extraHtml && !prefixHtml) {
     return `
       <div class="settings-empty">
         <p>Nenhuma configuração encontrada para "<strong>${escapeHtml(searchQuery)}</strong>".</p>
@@ -1119,6 +1157,7 @@ function renderContentHtml() {
       <h2 class="settings-category-title">${categoryHeading}</h2>
     </div>
     <div class="settings-items-list">
+      ${prefixHtml}
       ${renderItemsWithSections(items, !query)}
       ${extraHtml}
     </div>
@@ -1336,6 +1375,8 @@ function bindContentEvents() {
   // Git & GitHub: contas montadas por github-settings.js
   const githubHost = document.getElementById('github-settings-host');
   if (githubHost) import('./github-settings.js').then((m) => m.mountGithubSettings(githubHost));
+  const themeGalleryHost = document.getElementById('theme-gallery-host');
+  if (themeGalleryHost) import('./theme-settings.js').then((m) => m.mountThemeGallery(themeGalleryHost));
   const snippetVarsHost = document.getElementById('snippets-vars-host');
   if (snippetVarsHost) import('./snippets-settings.js').then((m) => m.mountSnippetVariables(snippetVarsHost, { notify: notifyModules }));
 
@@ -1487,7 +1528,7 @@ function bindContentEvents() {
         const parsed = JSON.parse(ta.value);
         State.settings = parsed;
         await window.agzos.settings.save(State.settings);
-        applyTheme(State.settings.theme || 'agzos-dark');
+        applyAppearance();
         applyFontSize(State.settings.fontSize || 14);
         applyEditorSettings(State.settings.editor || {});
         notifyAiPanel();
@@ -1507,9 +1548,7 @@ function bindContentEvents() {
  */
 export async function applySettingsLive() {
   const s = State.settings;
-  const theme = s.theme || DEFAULTS.theme;
-  applyTheme(theme);
-  document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${theme}`;
+  applyAppearance();
   for (const key of ['performanceMode', 'iconTheme']) {
     const def = SETTINGS_DEF.find((d) => d.key === key);
     try { await def?.apply(s[key]); } catch (e) { console.warn(`[settings] erro ao aplicar ${key}:`, e); }
