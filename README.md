@@ -26,11 +26,11 @@
 
 **Agzos Code** é um editor de código desktop construído com [Electron](https://www.electronjs.org/) e [Monaco Editor](https://microsoft.github.io/monaco-editor/), o componente de edição também usado pelo VS Code. A base é um aplicativo próprio, sem fork do Code-OSS e sem suporte à API de extensões do VS Code ([ADR-0001](docs/decisoes/ADR-0001-base-do-editor.md)).
 
-Versão atual: **1.2.1** — editor completo com barra de menus e várias janelas, **pasta remota via SSH**, IA agêntica com modos, skills e compactação, Módulos Agzos nativos (Vassoura, Cofre .env, Snippets, Git Slider, Formatador, Erros na Linha, Marca-texto, Árvore, Snap, Ao Vivo…), visualizadores de PDF/Office/mídia, Git/GitHub, terminal multi-sessão e atualização automática.
+Versão atual: **1.2.2** — editor completo com barra de menus e várias janelas, **pasta remota via SSH**, IA agêntica com modos, skills e compactação, Módulos Agzos nativos (Vassoura, Cofre .env, Snippets, Git Slider, Formatador, Erros na Linha, Marca-texto, Árvore, Snap, Ao Vivo…), visualizadores de PDF/Office/mídia, Git/GitHub, terminal multi-sessão e atualização automática.
 
 **Diferencial intencional:** desenhado para o ecossistema Agzos (IA, ferramentas internas, identidade visual) e com privacidade por padrão (telemetria desligada, segredos no cofre do sistema).
 
-## 🎯 Funcionalidades (v1.2.1)
+## 🎯 Funcionalidades (v1.2.2)
 
 ### Editor
 - **Monaco** com IntelliSense de TS/JS/JSON/CSS/HTML (workers), multi-cursor, minimap, bracket pair colorization, formatar (`Alt+Shift+F`), quebra de linha (`Alt+Z`), localizar/substituir, ir para linha.
@@ -114,13 +114,13 @@ Detalhes em [docs/plano/ROADMAP.md](docs/plano/ROADMAP.md) e no [CHANGELOG](CHAN
 
 ## 🚀 Quick start
 
-### Downloads — v1.2.1
+### Downloads — v1.2.2
 
-- [Windows — instalador](https://code.rsolutionsbr.com/release/Agzos%20Code%20Setup%201.2.1.exe)
-- [Windows — portátil](https://code.rsolutionsbr.com/release/Agzos%20Code%201.2.1.exe)
-- [Linux — AppImage](https://code.rsolutionsbr.com/release/Agzos%20Code-1.2.1.AppImage)
-- [Linux — .deb](https://code.rsolutionsbr.com/release/agzos-code_1.2.1_amd64.deb)
-- [Linux — .rpm](https://code.rsolutionsbr.com/release/agzos-code-1.2.1.x86_64.rpm)
+- [Windows — instalador](https://code.rsolutionsbr.com/release/Agzos%20Code%20Setup%201.2.2.exe)
+- [Windows — portátil](https://code.rsolutionsbr.com/release/Agzos%20Code%201.2.2.exe)
+- [Linux — AppImage](https://code.rsolutionsbr.com/release/Agzos%20Code-1.2.2.AppImage)
+- [Linux — .deb](https://code.rsolutionsbr.com/release/agzos-code_1.2.2_amd64.deb)
+- [Linux — .rpm](https://code.rsolutionsbr.com/release/agzos-code-1.2.2.x86_64.rpm)
 
 Builds de macOS dependem de um host macOS e não acompanham esta release. Enquanto o app não estiver assinado/notarizado, o macOS informa novas versões para download manual.
 

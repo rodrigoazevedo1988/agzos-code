@@ -17,7 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { utils } = require('ssh2');
+const { utils, createAgent } = require('ssh2');
 
 const DEFAULT_KEYS = ['id_ed25519', 'id_ecdsa', 'id_rsa'];
 const WIN_OPENSSH_PIPE = '\\\\.\\pipe\\openssh-ssh-agent';
@@ -36,6 +36,38 @@ function expandHome(p, home, platform) {
   if (p === '~') return home;
   if (p.startsWith('~/') || p.startsWith('~\\')) return join(home, p.slice(2));
   return p;
+}
+
+/**
+ * Testa se o agente SSH responde e tem chaves (getIdentities com tempo limite).
+ * Sem isso, um agente parado — no Windows, o serviço "OpenSSH Authentication
+ * Agent" desligado é o padrão — derrubava a conexão inteira com "Failed to
+ * connect to agent" em vez de seguir para as chaves de ~/.ssh.
+ */
+function probeAgent(agent, { timeoutMs = 1500, create = createAgent } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); resolve(ok); } };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      const a = create(agent);
+      a.getIdentities((err, keys) => finish(!err && Array.isArray(keys) && keys.length > 0));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/** Remove da ordem os agentes que não respondem ou não têm chaves. */
+async function dropUnusableAgents(order, { probe = probeAgent } = {}) {
+  const out = [];
+  for (const m of order) {
+    if (m.type !== 'agent') { out.push(m); continue; }
+    let ok = false;
+    try { ok = await probe(m.agent); } catch { ok = false; }
+    if (ok) out.push(m);
+  }
+  return out;
 }
 
 /** → [{ type: 'agent', agent } | { type: 'key', path } | { type: 'password' }] */
@@ -270,4 +302,4 @@ function createAuthHandler({
   return handler;
 }
 
-module.exports = { authOrder, createAuthHandler, vaultKeyFor, keyVaultKey, DEFAULT_KEYS, WIN_OPENSSH_PIPE };
+module.exports = { authOrder, createAuthHandler, vaultKeyFor, keyVaultKey, DEFAULT_KEYS, WIN_OPENSSH_PIPE, probeAgent, dropUnusableAgents };

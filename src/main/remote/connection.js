@@ -23,7 +23,7 @@ const path = require('path');
 const { Client } = require('ssh2');
 const { parseTarget, isSafeAlias, isSafeHost, isSafeUser, validPort } = require('../lib/ssh-config');
 const kh = require('./known-hosts');
-const { authOrder, createAuthHandler } = require('./auth');
+const { authOrder, createAuthHandler, dropUnusableAgents } = require('./auth');
 
 const KEEPALIVE_MS = 15_000;
 const READY_TIMEOUT_MS = 20_000;
@@ -157,7 +157,7 @@ function appendKnownHost(file, line) {
  * Abre a conexão. → Promise<{ client, onReady }>; rejeita com RemoteError
  * (HOSTKEY_MISMATCH, HOSTKEY_REJECTED, AUTH_FAILED, CANCELLED, CONNECT_FAILED).
  */
-function openConnection(resolved, {
+async function openConnection(resolved, {
   askSecret = async () => null,
   askHostKey = async () => false,
   secretStore = null,
@@ -170,10 +170,14 @@ function openConnection(resolved, {
   ClientImpl = Client,
   readyTimeout = READY_TIMEOUT_MS,
   keepaliveInterval = KEEPALIVE_MS,
+  probeAgent,
 } = {}) {
   const userKnown = knownHostsFile || path.join(home, '.ssh', 'known_hosts');
   const files = knownHostsFiles || [userKnown, ...(platform === 'win32' ? [] : ['/etc/ssh/ssh_known_hosts'])];
-  const order = authOrder({ platform, env, home, identityFiles: resolved.identityFiles || [] });
+  const order = await dropUnusableAgents(
+    authOrder({ platform, env, home, identityFiles: resolved.identityFiles || [] }),
+    probeAgent ? { probe: probeAgent } : {},
+  );
   let knownTypes = [];
   try { knownTypes = kh.knownKeyTypes(readKnownHosts(files), resolved.host, resolved.port); } catch { /* host inválido: o verifier bloqueia */ }
   const serverHostKey = kh.hostKeyAlgorithms(knownTypes);

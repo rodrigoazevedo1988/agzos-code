@@ -66,6 +66,26 @@ test('conecta com chave do ~/.ssh (host conhecido)', async () => {
   client.end();
 });
 
+test('agente SSH indisponível não derruba a conexão: segue para a chave do ~/.ssh', async () => {
+  const home = freshHome({ key: true });
+  const sock = path.join(home, 'agente-que-nao-existe.sock');
+  const { client } = await openConnection(resolveTarget(`deploy@127.0.0.1:${server.port}`), baseOpts(home, {
+    env: { SSH_AUTH_SOCK: sock },
+    askSecret: async () => { throw new Error('não deveria pedir senha'); },
+  }));
+  client.end();
+});
+
+test('Windows: pipe do OpenSSH e Pageant indisponíveis saem da ordem; a chave fica', async () => {
+  const { authOrder, dropUnusableAgents, WIN_OPENSSH_PIPE } = require('../../src/main/remote/auth');
+  const order = authOrder({ platform: 'win32', env: {}, home: 'C:\\Users\\R', exists: (p) => p.endsWith('id_ed25519') });
+  const probed = [];
+  const kept = await dropUnusableAgents(order, { probe: async (a) => { probed.push(a); return false; } });
+  assert.deepEqual(probed, [WIN_OPENSSH_PIPE, 'pageant']);
+  assert.equal(kept[0].type, 'key');
+  assert.match(kept[0].path, /id_ed25519$/);
+});
+
 test('conecta com senha e "Lembrar" grava no cofre', async () => {
   const home = freshHome();
   const vault = new Map();
