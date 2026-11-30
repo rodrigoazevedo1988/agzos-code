@@ -277,3 +277,30 @@
   color: var(--fg-mute);
   font-size: 12px;
 }
+
+/* Mesmo visual dos cartões da galeria de temas de cor (themes.css: .tg-*) */
+.icon-gallery-grid {
+  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+  gap: 12px;
+  max-height: 520px;
+  overflow: auto;
+  padding: 2px 4px 4px 2px;
+}
+.icon-gallery-card {
+  padding: 8px;
+  background: transparent;
+  border-radius: calc(8px * var(--r-scale, 1));
+  transition: border-color 0.12s, transform 0.12s;
+}
+.icon-gallery-card:hover { background: transparent; transform: translateY(-1px); }
+.icon-gallery-card[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--accent); }
+.icon-gallery-card[aria-pressed="true"] .icon-gallery-card-title::before { content: '✓ '; color: var(--accent); }
+.icon-gallery-tree { background: var(--bg-soft); border-radius: calc(6px * var(--r-scale, 1)); }
+.icon-gallery-search {
+  max-width: 280px;
+  background: var(--bg-soft2);
+  border-color: var(--line);
+  border-radius: calc(4px * var(--r-scale, 1));
+}
+.icon-gallery-chip { border-radius: calc(999px * var(--r-scale, 1)); }
+.icon-gallery-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }

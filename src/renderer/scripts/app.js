@@ -34,6 +34,7 @@ import { setupLive } from './mods/live.js';
 import { setupSnippets } from './snippets.js';
 import { setupRemote } from './remote.js';
 import { lucideIcon } from './lucide.js';
+import { setupThemeManager, applyAppearance } from './theme-manager.js';
 import { perfLabel } from './labels.js';
 import { showWelcome, showEditorWelcome } from './welcome.js';
 import { startOnboarding, exitOnboarding } from './onboarding.js';
@@ -51,6 +52,8 @@ async function boot() {
   // 1) Carrega settings
   const s = await window.agzos.settings.load();
   Object.assign(State.settings, s);
+  // Tema/aparência antes do resto da interface (evita piscar o tema padrão)
+  setupThemeManager();
   // Outra janela salvou settings: atualiza a cópia local e reaplica tema/editor.
   window.agzos.settings.onChanged?.((next) => {
     const before = JSON.stringify(State.settings);
@@ -298,7 +301,7 @@ function hydrateLucideIcons() {
    -------------------------------------------------------------------------- */
 function applySettingsToUI() {
   const s = State.settings;
-  document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${s.theme}`;
+  applyAppearance();
   if (s.performanceMode === 'economy') document.body.classList.add('perf-economy');
   if (s.performanceMode === 'high') document.body.classList.add('perf-high');
   const themeEl = document.getElementById('setting-theme');

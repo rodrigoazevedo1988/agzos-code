@@ -9,7 +9,7 @@
   margin: 0 6px 0 2px;
   align-self: center;
   border: 0;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--r-scale, 1));
   background: transparent;
   color: var(--fg-dim);
   cursor: pointer;
@@ -39,7 +39,7 @@
   background: transparent;
   color: var(--fg-dim);
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--r-scale, 1));
   padding: 2px;
 }
 .timeline-close:hover { background: var(--hover); color: var(--fg); }
@@ -86,14 +86,14 @@
   background: var(--fg-mute);
   border: 2px solid var(--bg-soft);
 }
-.timeline-marker[data-kind="commit"]::after { background: #7AA2F7; border-radius: 2px; }
+.timeline-marker[data-kind="commit"]::after { background: #7AA2F7; border-radius: calc(2px * var(--r-scale, 1)); }
 .timeline-marker[data-kind="local"]::after { background: #9ECE6A; }
 .timeline-marker[data-origin="agente"]::after,
 .timeline-marker[data-origin="vassoura"]::after,
 .timeline-marker[data-origin="cofre"]::after { background: #FF9E64; }
 .timeline-marker.present::after { background: var(--fg); width: 12px; height: 12px; }
 .timeline-marker.selected::after { box-shadow: 0 0 0 2px var(--accent); }
-.timeline-marker:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.timeline-marker:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: calc(3px * var(--r-scale, 1)); }
 
 .timeline-range { width: 100%; accent-color: var(--accent); margin: 0; }
 .timeline-info { color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

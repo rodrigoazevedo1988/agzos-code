@@ -24,13 +24,13 @@ test('concluir sem escolher tema salva agzos-dark', async () => {
   }
 });
 
-test('escolher Agzos Light aplica e persiste', async () => {
+test('escolher Agzos Claro aplica e persiste', async () => {
   const { app, page, userData, errors } = await launchApp();
   try {
     await page.locator('.welcome-primary').click();
     await page.locator('#onboarding-overlay.active').waitFor({ timeout: 5000 });
     await page.locator('#onboarding-overlay.active .onb-primary').click(); // passo: tema
-    await page.locator('.onb-theme-card', { hasText: 'Agzos Light' }).click();
+    await page.locator('.onb-theme-card', { hasText: 'Agzos Claro' }).click();
     await expect(page.locator('body')).toHaveClass(/theme-agzos-light/);
     await completeOnboarding(page);
     await expect.poll(() => readSettings(userData).theme).toBe('agzos-light');
