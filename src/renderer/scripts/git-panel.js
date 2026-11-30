@@ -178,6 +178,8 @@ export function setupGitPanel({ switchSidebarView } = {}) {
   if (!host) return;
   host.classList.add('git-panel');
   host.replaceChildren();
+  // Tema de ícones trocado (icon-theme-apply.js): redesenha a lista de mudanças.
+  window.addEventListener('agzos:icon-theme-changed', () => { if (G.view === 'repo') renderLists(); });
   els = buildSkeleton(host);
 
   // Barra de status

@@ -85,9 +85,13 @@ export const MENUS = [
           {
             id: 'pref.menu.iconTheme',
             label: 'Tema de Ícones',
-            submenu: ICON_THEMES.map(([value, label, run]) => ({
-              id: `pref.menu.icon.${value}`, label, run, checked: (c) => (c?.settings?.iconTheme || 'lucide-color') === value,
-            })),
+            submenu: [
+              ...ICON_THEMES.map(([value, label, run]) => ({
+                id: `pref.menu.icon.${value}`, label, run, checked: (c) => (c?.settings?.iconTheme || 'lucide-color') === value,
+              })),
+              SEP,
+              { id: 'pref.menu.icon.more', label: 'Mais Temas de Ícones…', run: 'pref.iconTheme' },
+            ],
           },
           SEP,
           { id: 'pref.menu.import', label: 'Importar do VS Code / Cursor', run: 'pref.importVSCode' },
