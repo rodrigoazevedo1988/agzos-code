@@ -205,7 +205,9 @@ export function showCommandPalette() {
 
 /**
  * Lista de escolha na paleta (ex.: perfis de terminal, conexão remota).
- * items: [{ label, hint?, description?, icon?, badge?, disabled?, id?, run }]
+ * items: [{ label, hint?, description?, icon?, badge?, disabled?, id?, run, buttons? }]
+ * buttons: [{ id, icon, title, run }] — ícones à direita do item (ação secundária);
+ * Ctrl+Enter no item ativo roda o primeiro botão.
  * `title` (opcional) vira o placeholder do campo, como no quick pick do VS Code.
  */
 export function showPicker({ placeholder = 'Escolha…', title = '', items = [] } = {}) {
@@ -317,6 +319,12 @@ export function setupCommandPalette() {
       activeIndex = (activeIndex - 1 + currentResults.length) % Math.max(1, currentResults.length);
       renderList();
       e.preventDefault();
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && currentMode === 'pick') {
+      e.preventDefault();
+      const btn = currentResults[activeIndex]?.buttons?.[0];
+      if (!btn || typeof btn.run !== 'function') return;
+      hideCommandPalette();
+      btn.run();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const item = currentResults[activeIndex];
@@ -405,7 +413,7 @@ function renderList() {
     const li = document.createElement('li');
     if (idx === activeIndex) li.classList.add('active');
 
-    if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled)) {
+    if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled || item.buttons)) {
       renderPickItem(li, item);
     } else if (currentMode === 'commands' || currentMode === 'pick') {
       const label = document.createElement('span');
@@ -491,6 +499,22 @@ function renderPickItem(li, item) {
   tail.className = item.badge ? 'cmd-pick-badge' : 'kbd-hint';
   tail.textContent = item.badge || item.hint || '';
   li.appendChild(tail);
+  for (const b of Array.isArray(item.buttons) ? item.buttons : []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cmd-pick-btn';
+    btn.dataset.pickButton = b.id || '';
+    btn.title = b.title || '';
+    btn.setAttribute('aria-label', b.title || b.id || '');
+    btn.appendChild(lucideIcon(b.icon || 'circle', { size: 14, strokeWidth: 1.8 }));
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (item.disabled || typeof b.run !== 'function') return;
+      hideCommandPalette();
+      b.run();
+    });
+    li.appendChild(btn);
+  }
   li.addEventListener('click', () => {
     if (item.disabled) return;
     hideCommandPalette();

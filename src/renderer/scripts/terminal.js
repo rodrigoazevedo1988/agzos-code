@@ -460,7 +460,7 @@ export async function createTerminal({ profileId = null, split = false, focus = 
     profile = profileId ? profiles.find((p) => p.id === profileId) : null;
     if (profile?.picker) {
       const m = await import('./ssh.js');
-      m.openRemotePicker();
+      m.openRemotePicker({ mode: 'terminal' });
       return null;
     }
     if (profileId && !profile) toast('Perfil de terminal não encontrado; usando o padrão.', 'info');
