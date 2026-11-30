@@ -110,3 +110,43 @@ test('remote:browse lista só pastas visíveis e exige conexão da própria jane
   assert.equal(bad.ok, false);
   owner.emit('destroyed');
 });
+
+test('remote:browse resolve "~" e "~/…" pela home do usuário no host (realpath ".")', async () => {
+  const { call, home } = setup();
+  fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), userKey.private, { mode: 0o600 });
+  const owner = makeSender(43);
+  const res = await call('remote:connect', owner, `deploy@127.0.0.1:${server.port}`);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.home, server.root);
+  const h = await call('remote:browse', owner, res.authority, '~');
+  assert.equal(h.ok, true, h.error);
+  assert.equal(h.path, server.root);
+  assert.equal(h.home, server.root);
+  const sub = await call('remote:browse', owner, res.authority, '~/proj');
+  assert.equal(sub.ok, true, sub.error);
+  assert.equal(sub.path, path.join(server.root, 'proj'));
+  assert.equal(sub.parent, server.root);
+  const missing = await call('remote:browse', owner, res.authority, `${server.root}/nao-existe`);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'NO_SUCH_FILE');
+  owner.emit('destroyed');
+});
+
+test('remote:browse em servidor sem SFTP: código SFTP_FAILED (subsystem)', async () => {
+  const noSftp = createSshServer({ root, allowSftp: false, users: { deploy: { publicKeys: [userKey.public] } } });
+  await noSftp.listen();
+  try {
+    const { call, home } = setup();
+    fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), userKey.private, { mode: 0o600 });
+    fs.appendFileSync(path.join(home, '.ssh', 'known_hosts'), kh.formatEntry('127.0.0.1', noSftp.port, noSftp.hostPublic));
+    const owner = makeSender(44);
+    const res = await call('remote:connect', owner, `deploy@127.0.0.1:${noSftp.port}`);
+    assert.equal(res.ok, true, res.error);
+    const list = await call('remote:browse', owner, res.authority, '~');
+    assert.equal(list.ok, false);
+    assert.equal(list.code, 'SFTP_FAILED');
+    owner.emit('destroyed');
+  } finally {
+    await noSftp.close();
+  }
+});

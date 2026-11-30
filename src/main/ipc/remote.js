@@ -73,6 +73,10 @@ function register(ipcMain, { manager, home = () => os.homedir(), createWindow = 
     };
   }
 
+  // Status numéricos do SFTP (ssh2) → nomes estáveis para o renderer.
+  const SFTP_CODES = { 2: 'NO_SUCH_FILE', 3: 'PERMISSION_DENIED' };
+  const sftpCodeName = (err) => (err && SFTP_CODES[err.code] ? { message: err.message, code: SFTP_CODES[err.code] } : err);
+
   const fail = (err) => ({ ok: false, error: err?.message || String(err), code: err?.code || 'ERROR' });
 
   ipcMain.handle('remote:prompt:reply', (evt, id, value) => {
@@ -114,29 +118,33 @@ function register(ipcMain, { manager, home = () => os.homedir(), createWindow = 
   ipcMain.handle('remote:disconnect', (evt, authority) => manager.disconnect(evt.sender.id, authority));
   ipcMain.handle('remote:list', (evt) => manager.list(evt.sender.id));
 
-  // Navegador de pastas da "Abrir pasta remota": só pastas, só com conexão desta janela.
+  // Navegador de pastas remotas: só pastas, só com conexão desta janela.
+  // dir: caminho absoluto, "~" ou "~/…" (home do usuário = sftp.realpath('.')).
+  // Erros do SFTP viram códigos legíveis (NO_SUCH_FILE, PERMISSION_DENIED).
   ipcMain.handle('remote:browse', async (evt, authority, dir) => {
     try {
       if (typeof authority !== 'string' || !manager.get(evt.sender.id, authority)) {
-        throw new Error('Sem conexão com este host nesta janela.');
+        throw Object.assign(new Error('Sem conexão com este host nesta janela.'), { code: 'NOT_CONNECTED' });
       }
       const sftp = await manager.sftp(evt.sender.id, authority);
-      let target = typeof dir === 'string' && dir ? dir : '.';
-      if (target !== '.') {
-        const parsed = parseRemoteUri(toRemoteUri(authority, target));
-        if (!parsed) throw new Error('Caminho remoto inválido.');
-        target = parsed.path;
-      }
-      const real = await new Promise((resolve, reject) => sftp.realpath(target, (err, p) => (err ? reject(err) : resolve(p))));
+      const realpath = (p) => new Promise((resolve, reject) => sftp.realpath(p, (err, r) => (err ? reject(err) : resolve(r))));
+      const home = await realpath('.');
+      let target = typeof dir === 'string' && dir ? dir : '~';
+      if (target === '~' || target === '.') target = home;
+      else if (target.startsWith('~/')) target = path.posix.join(home, target.slice(2));
+      const parsed = parseRemoteUri(toRemoteUri(authority, target));
+      if (!parsed) throw new Error('Caminho remoto inválido.');
+      target = parsed.path;
+      const real = await realpath(target);
       const list = await new Promise((resolve, reject) => sftp.readdir(real, (err, l) => (err ? reject(err) : resolve(l))));
       const dirs = list
         .filter((e) => e.attrs && typeof e.attrs.isDirectory === 'function' && e.attrs.isDirectory())
         .filter((e) => !e.filename.startsWith('.'))
         .map((e) => ({ name: e.filename, path: path.posix.join(real, e.filename) }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      return { ok: true, path: real, uri: toRemoteUri(authority, real), parent: real === '/' ? null : path.posix.dirname(real), dirs };
+      return { ok: true, path: real, home, uri: toRemoteUri(authority, real), parent: real === '/' ? null : path.posix.dirname(real), dirs };
     } catch (err) {
-      return fail(err);
+      return fail(sftpCodeName(err));
     }
   });
 

@@ -1780,6 +1780,16 @@ body.statusbar-hidden #statusbar { display: none; }
   padding: 1px 6px; border-radius: 3px;
   border: 1px solid currentColor; opacity: 0.8;
 }
+/* Botões secundários do item (ex.: "Abrir terminal SSH" no host). */
+#cmd-list .cmd-pick-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border-radius: 4px;
+  border: 1px solid transparent; background: transparent; color: inherit;
+  cursor: pointer; opacity: 0.55;
+}
+#cmd-list .kbd-hint + .cmd-pick-btn { margin-left: 4px; }
+#cmd-list li:hover .cmd-pick-btn, #cmd-list li.active .cmd-pick-btn { opacity: 0.9; }
+#cmd-list .cmd-pick-btn:hover, #cmd-list .cmd-pick-btn:focus-visible { opacity: 1; border-color: currentColor; outline: none; }
 #cmd-list li.cmd-item-pick.disabled { cursor: default; opacity: 0.55; }
 #cmd-list li.cmd-item-pick.disabled:hover,
 #cmd-list li.cmd-item-pick.disabled.active { background: var(--hover); color: inherit; }
