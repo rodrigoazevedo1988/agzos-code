@@ -21,13 +21,24 @@ const { Server, utils } = require('ssh2');
 
 const { STATUS_CODE, OPEN_MODE } = utils.sftp;
 
+/**
+ * Par de chaves para os testes. O `utils.parseKey` do ssh2 às vezes recusa uma
+ * ed25519 recém-gerada (devolve Error em vez de lançar), o que deixava testes
+ * instáveis: gera de novo até a chave ser lida (máx. 10 tentativas).
+ */
 function generateKey(type = 'ed25519', opts) {
-  return utils.generateKeyPairSync(type, opts);
+  for (let i = 0; i < 10; i++) {
+    const pair = utils.generateKeyPairSync(type, opts);
+    const parsed = utils.parseKey(pair.private, opts?.passphrase);
+    if (parsed && !(parsed instanceof Error) && typeof parsed.getPublicSSH === 'function') return pair;
+  }
+  throw new Error(`não foi possível gerar uma chave ${type} legível pelo ssh2`);
 }
 
 /** Blob da chave pública (formato do known_hosts) a partir da privada. */
 function publicBlob(privateKey) {
   const k = utils.parseKey(privateKey);
+  if (!k || k instanceof Error) throw new Error(`chave inválida para o ssh2: ${k?.message || 'desconhecida'}`);
   return k.getPublicSSH();
 }
 
