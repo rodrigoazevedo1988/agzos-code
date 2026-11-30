@@ -3,7 +3,7 @@
  */
 
 const path = require('path');
-const { loadSettings, saveSettings, normalizeModules } = require('../lib/settings');
+const { loadSettings, saveSettings, normalizeModules, normalizeIconTheme } = require('../lib/settings');
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -103,7 +103,9 @@ function register(ipcMain, { app, listWebContents = () => [] }) {
     const modules = normalizeModules(base?.length ? merged.modules : mergeSection(disk.modules, payload.modules));
     // Contas GitHub são do main (ver ipc/github.js): mantém o valor do disco.
     // Confiança em skills de projeto também (ver ipc/agent.js, agent:skills:trust).
-    const ok = saveSettings(settingsPath, { ...merged, recentFolders, ai: nextAi, github, modules, aiSkills });
+    const ok = saveSettings(settingsPath, {
+      ...merged, iconTheme: normalizeIconTheme(merged.iconTheme), recentFolders, ai: nextAi, github, modules, aiSkills,
+    });
     if (!ok) return ok;
     const saved = loadSettings(settingsPath);
     remember(sender, saved);

@@ -10,6 +10,7 @@
  * - exec: `/bin/sh -c <comando>` com cwd = root e HOME = root; cada comando fica em
  *   `execLog` (os testes conferem aspas e ausência de token).
  * - shell: `/bin/sh -i` sem pty.
+ * - allowSftp: false recusa o subsystem sftp (servidor sem SFTP).
  * - dropAll() derruba as conexões; stopListening()/listen() simulam o host fora do ar.
  */
 
@@ -20,13 +21,24 @@ const { Server, utils } = require('ssh2');
 
 const { STATUS_CODE, OPEN_MODE } = utils.sftp;
 
+/**
+ * Par de chaves para os testes. O `utils.parseKey` do ssh2 às vezes recusa uma
+ * ed25519 recém-gerada (devolve Error em vez de lançar), o que deixava testes
+ * instáveis: gera de novo até a chave ser lida (máx. 10 tentativas).
+ */
 function generateKey(type = 'ed25519', opts) {
-  return utils.generateKeyPairSync(type, opts);
+  for (let i = 0; i < 10; i++) {
+    const pair = utils.generateKeyPairSync(type, opts);
+    const parsed = utils.parseKey(pair.private, opts?.passphrase);
+    if (parsed && !(parsed instanceof Error) && typeof parsed.getPublicSSH === 'function') return pair;
+  }
+  throw new Error(`não foi possível gerar uma chave ${type} legível pelo ssh2`);
 }
 
 /** Blob da chave pública (formato do known_hosts) a partir da privada. */
 function publicBlob(privateKey) {
   const k = utils.parseKey(privateKey);
+  if (!k || k instanceof Error) throw new Error(`chave inválida para o ssh2: ${k?.message || 'desconhecida'}`);
   return k.getPublicSSH();
 }
 
@@ -36,6 +48,7 @@ function createSshServer({
   hostKey = generateKey().private,
   extraHostKeys = [],
   allowShell = true,
+  allowSftp = true,
 } = {}) {
   if (!root) throw new Error('root obrigatório');
   const realRoot = fs.realpathSync(root);
@@ -259,7 +272,7 @@ function createSshServer({
         session.on('env', (acc, _rej, info) => { env[info.key] = info.val; envLog.push(info); acc?.(); });
         session.on('pty', (acc) => acc?.());
         session.on('window-change', (acc) => acc?.());
-        session.on('sftp', (acc) => setupSftp(acc()));
+        session.on('sftp', (acc, rej) => (allowSftp ? setupSftp(acc()) : rej()));
         session.on('exec', (acc, _rej, info) => {
           execLog.push(info.command);
           runProcess(acc(), '/bin/sh', ['-c', info.command], env);

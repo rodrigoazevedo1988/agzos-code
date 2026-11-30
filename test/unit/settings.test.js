@@ -292,3 +292,31 @@ test('aiPanel.autoCompact (padrão true) e compactThresholdTokens (padrão 60000
   assert.equal(p({ compactThresholdTokens: 'abc' }).compactThresholdTokens, 60000);
   assert.equal(p({ compactThresholdTokens: 30000.6 }).compactThresholdTokens, 30001);
 });
+
+test('tema: id inexistente volta para agzos-dark; temas antigos e novos continuam', () => {
+  const p = tmpFile();
+  for (const [saved, expected] of [['tema-que-sumiu', 'agzos-dark'], [42, 'agzos-dark'], ['monokai', 'monokai'], ['agzos-light', 'agzos-light'], ['neon-dark', 'neon-dark']]) {
+    fs.writeFileSync(p, JSON.stringify({ theme: saved }));
+    assert.equal(loadSettings(p).theme, expected, String(saved));
+  }
+});
+
+test('aparência: padrões e normalização campo a campo', () => {
+  const p = tmpFile();
+  assert.deepEqual(loadSettings(p).appearance, {
+    followSystem: false, family: 'agzos', accentColor: '', uiFontSize: 13, density: 'comfortable', radius: 'soft',
+  });
+  fs.writeFileSync(p, JSON.stringify({
+    theme: 'rosao-light',
+    appearance: { followSystem: 'sim', family: 'xx', accentColor: 'nope', uiFontSize: 40, density: 'apertada', radius: 'oval', extra: 1 },
+  }));
+  assert.deepEqual(loadSettings(p).appearance, {
+    followSystem: false, family: 'rosao', accentColor: '', uiFontSize: 13, density: 'comfortable', radius: 'soft',
+  });
+  fs.writeFileSync(p, JSON.stringify({
+    appearance: { followSystem: true, family: 'neon', accentColor: '#12ab34', uiFontSize: 15, density: 'compact', radius: 'round' },
+  }));
+  assert.deepEqual(loadSettings(p).appearance, {
+    followSystem: true, family: 'neon', accentColor: '#12AB34', uiFontSize: 15, density: 'compact', radius: 'round',
+  });
+});

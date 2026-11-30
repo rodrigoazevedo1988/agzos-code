@@ -87,10 +87,10 @@ test('painel git: status, diff, stage/unstage/descartar, commit, histórico e br
     await shot(page, 'git-01-changes');
     if (SHOTS) {
       for (const theme of ['agzos-light', 'monokai']) {
-        await page.evaluate((t) => { document.body.className = document.body.className.replace(/theme-[\w-]+/, `theme-${t}`); }, theme);
+        await page.evaluate((t) => window.AgzosTheme.previewTheme(t), theme);
         await shot(page, `git-01-changes-${theme}`);
       }
-      await page.evaluate(() => { document.body.className = document.body.className.replace(/theme-[\w-]+/, 'theme-agzos-dark'); });
+      await page.evaluate(() => window.AgzosTheme.restorePreview());
     }
 
     // Diff HEAD ↔ working tree

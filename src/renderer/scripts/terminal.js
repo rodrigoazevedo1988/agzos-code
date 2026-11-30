@@ -15,6 +15,7 @@
 import { toast } from './toast.js';
 import { lucideIcon } from './lucide.js';
 import { matchShortcut } from './keymap.js';
+import { getXtermTheme } from './theme-manager.js';
 import {
   createSessionStore, defaultTitle, resizeSplit, portUrl, portHostLabel, normalizePorts,
 } from './terminal-sessions.js';
@@ -166,38 +167,9 @@ async function ensureXterm() {
    Tema / opções do xterm
    -------------------------------------------------------------------------- */
 
-const XTERM_THEMES = {
-  dark: {
-    background: '#0E0E0E', foreground: '#E8E8E8', cursor: '#D10A11', cursorAccent: '#0E0E0E',
-    selectionBackground: '#D10A1144',
-    black: '#000000', red: '#D10A11', green: '#9ECE6A', yellow: '#E0AF68',
-    blue: '#7AA2F7', magenta: '#BB9AF7', cyan: '#7DCFFF', white: '#E8E8E8',
-    brightBlack: '#6A6A6A', brightRed: '#FF3B42', brightGreen: '#B9E08A', brightYellow: '#F0C98A',
-    brightBlue: '#9AB8FF', brightMagenta: '#D0B8FF', brightCyan: '#A6E1FF', brightWhite: '#FFFFFF',
-  },
-  light: {
-    background: '#FFFFFF', foreground: '#1A1A1A', cursor: '#D10A11', cursorAccent: '#FFFFFF',
-    selectionBackground: '#D10A1129',
-    black: '#1A1A1A', red: '#C4060D', green: '#2E7D32', yellow: '#946200',
-    blue: '#1F5FBF', magenta: '#8E3FAF', cyan: '#00798A', white: '#8A8A8A',
-    brightBlack: '#5E5E5E', brightRed: '#E0161D', brightGreen: '#3C9A41', brightYellow: '#B07A00',
-    brightBlue: '#2F74DB', brightMagenta: '#A552C9', brightCyan: '#0B8FA3', brightWhite: '#3A3A3A',
-  },
-  monokai: {
-    background: '#272822', foreground: '#F8F8F2', cursor: '#D10A11', cursorAccent: '#272822',
-    selectionBackground: '#D10A1140',
-    black: '#272822', red: '#F92672', green: '#A6E22E', yellow: '#E6DB74',
-    blue: '#66D9EF', magenta: '#AE81FF', cyan: '#A1EFE4', white: '#F8F8F2',
-    brightBlack: '#75715E', brightRed: '#FF4F8B', brightGreen: '#BEF05A', brightYellow: '#F2EA9A',
-    brightBlue: '#8BE6F7', brightMagenta: '#C6A5FF', brightCyan: '#C1F6EE', brightWhite: '#FFFFFF',
-  },
-};
-
+// Cores do terminal: vêm do tema atual (themes/registry.js, via theme-manager.js).
 function currentXtermTheme() {
-  const cls = document.body.classList;
-  if (cls.contains('theme-agzos-light')) return XTERM_THEMES.light;
-  if (cls.contains('theme-monokai')) return XTERM_THEMES.monokai;
-  return XTERM_THEMES.dark;
+  return getXtermTheme();
 }
 
 function validFontSize(size) {
@@ -314,13 +286,13 @@ function bindIpcOnce() {
     handleExit(s, code);
   });
 
-  // Troca de tema (classe no body) repinta todas as sessões.
-  new MutationObserver(() => {
+  // Troca de tema (inclui prévia e destaque personalizado) repinta todas as sessões.
+  window.addEventListener('agzos:theme-changed', () => {
     const theme = currentXtermTheme();
     for (const s of store.ordered()) {
       try { s.xterm.options.theme = theme; } catch {}
     }
-  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  });
 
   const host = $('terminal-host');
   if (host && typeof ResizeObserver === 'function') new ResizeObserver(scheduleFit).observe(host);
@@ -460,7 +432,7 @@ export async function createTerminal({ profileId = null, split = false, focus = 
     profile = profileId ? profiles.find((p) => p.id === profileId) : null;
     if (profile?.picker) {
       const m = await import('./ssh.js');
-      m.openRemotePicker();
+      m.openRemotePicker({ mode: 'terminal' });
       return null;
     }
     if (profileId && !profile) toast('Perfil de terminal não encontrado; usando o padrão.', 'info');

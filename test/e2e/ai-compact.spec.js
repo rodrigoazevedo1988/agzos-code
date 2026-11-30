@@ -82,7 +82,8 @@ test('/compactar gera o marcador e o próximo pedido leva só o resumo + a nova 
     await app.evaluate((_e, file) => { global.__agzosNextSavePath = file; }, out);
     await page.locator('#ai-more-btn').click();
     await page.locator('.ai-menu-item', { hasText: 'Exportar como Markdown' }).click();
-    await expect.poll(() => fs.existsSync(out), { timeout: 10000 }).toBe(true);
+    // Espera a gravação terminar (o arquivo pode existir vazio por um instante).
+    await expect.poll(() => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').length : 0), { timeout: 10000 }).toBeGreaterThan(0);
     const md = fs.readFileSync(out, 'utf8');
     expect(md).toContain('Pedido A');
     expect(md).toContain('Resposta A.');

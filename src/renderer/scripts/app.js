@@ -8,7 +8,8 @@ import { toast } from './toast.js';
 import { setupEditor, openFile, saveActive, getActiveEditor, applyEditorSettings, openMarkdownPreview } from './editor.js';
 import { setupMarkdownSide } from './viewers/markdown-side.js';
 import { setupFileDrop } from './viewers/drop.js';
-import { setupCommandPalette, showCommandPalette, showQuickOpen, hideCommandPalette, showShortcutsModal, invalidateQuickOpenCache, runCommand } from './command-palette.js';
+import { setupCommandPalette, showCommandPalette, showQuickOpen, showGoToLine, showGoToSymbol, hideCommandPalette, showShortcutsModal, invalidateQuickOpenCache, runCommand } from './command-palette.js';
+import { setupCommandCenter } from './command-center.js';
 import { setupMenuActions, applyStatusBarVisibility } from './menu-actions.js';
 import { setupMenubar } from './menubar.js';
 import { setupAI, sendToChat } from './ai-chat.js';
@@ -33,6 +34,7 @@ import { setupLive } from './mods/live.js';
 import { setupSnippets } from './snippets.js';
 import { setupRemote } from './remote.js';
 import { lucideIcon } from './lucide.js';
+import { setupThemeManager, applyAppearance } from './theme-manager.js';
 import { perfLabel } from './labels.js';
 import { showWelcome, showEditorWelcome } from './welcome.js';
 import { startOnboarding, exitOnboarding } from './onboarding.js';
@@ -50,6 +52,8 @@ async function boot() {
   // 1) Carrega settings
   const s = await window.agzos.settings.load();
   Object.assign(State.settings, s);
+  // Tema/aparência antes do resto da interface (evita piscar o tema padrão)
+  setupThemeManager();
   // Outra janela salvou settings: atualiza a cópia local e reaplica tema/editor.
   window.agzos.settings.onChanged?.((next) => {
     const before = JSON.stringify(State.settings);
@@ -131,10 +135,8 @@ async function boot() {
   // 9) Welcome do editor (estado vazio)
   showEditorWelcome();
 
-  // 10) Topbar search — clique ou foco abre o Quick Open
-  const searchInput = document.getElementById('search');
-  searchInput.addEventListener('click', () => showQuickOpen());
-  searchInput.addEventListener('focus', () => showQuickOpen());
+  // 10) Barra central (Command Center) — clique abre o Quick Open unificado
+  setupCommandCenter({ onOpen: () => showQuickOpen() });
 
   // 11) Botões topbar e configurações
   setupSettingsModal();
@@ -299,7 +301,7 @@ function hydrateLucideIcons() {
    -------------------------------------------------------------------------- */
 function applySettingsToUI() {
   const s = State.settings;
-  document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${s.theme}`;
+  applyAppearance();
   if (s.performanceMode === 'economy') document.body.classList.add('perf-economy');
   if (s.performanceMode === 'high') document.body.classList.add('perf-high');
   const themeEl = document.getElementById('setting-theme');
@@ -457,7 +459,14 @@ function bindShortcuts() {
         runEditorAction(e, 'editor.action.startFindReplaceAction');
         break;
       case 'editor.gotoLine':
-        runEditorAction(e, 'editor.action.gotoLine');
+        // Ctrl+G: a barra central com ':' (ir para linha[:coluna])
+        e.preventDefault(); e.stopPropagation();
+        showGoToLine();
+        break;
+      case 'palette.symbols':
+        // Ctrl+Shift+O: a barra central com '@' (símbolos do editor ativo)
+        e.preventDefault(); e.stopPropagation();
+        showGoToSymbol();
         break;
       case 'editor.format':
         runEditorAction(e, 'editor.action.formatDocument', { focus: false });

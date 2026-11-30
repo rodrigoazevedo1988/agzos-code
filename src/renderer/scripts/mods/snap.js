@@ -10,6 +10,7 @@
 import { registerModule } from '../modules-hub.js';
 import { registerCommands } from '../command-palette.js';
 import { getActiveEditor, getMonaco } from '../editor.js';
+import { monacoThemeName, ensureMonacoTheme, currentTheme } from '../theme-manager.js';
 import { toast } from '../toast.js';
 import {
   moduleEnabled, buildModuleToggle, openToolDialog, button, field, baseName,
@@ -18,14 +19,14 @@ import {
 const State = window.AgzosState;
 const KEY = 'snap';
 
-// Cores do editor de cada tema (espelho de editor.js: editor.background/foreground/lineNumber).
-const THEMES = {
-  'agzos-dark': { label: 'Agzos Escuro', bg: '#0E0E0E', fg: '#E8E8E8', lineNumber: '#5A5A5A' },
-  'agzos-light': { label: 'Agzos Claro', bg: '#FFFFFF', fg: '#1A1A1A', lineNumber: '#999999' },
-};
+// Cores do editor de cada tema do registro (editor.background/foreground/lineNumber do Monaco).
+const THEMES = Object.fromEntries((window.AgzosThemes?.THEMES || []).map((t) => {
+  const c = window.AgzosThemes.monacoTheme(t).colors;
+  return [t.id, { label: t.label, bg: c['editor.background'], fg: c['editor.foreground'], lineNumber: c['editorLineNumber.foreground'] || '#999999' }];
+}));
 
 function currentMonacoTheme() {
-  return State.settings?.theme === 'agzos-light' ? 'agzos-light' : 'agzos-dark';
+  return monacoThemeName();
 }
 
 /** Linhas inteiras da seleção (ou do arquivo), sem linhas vazias no fim. → { text, startLine } */
@@ -88,14 +89,15 @@ async function colorizeTokens(source, themeId) {
   const tabSize = State.settings?.editor?.tabSize || 2;
   // Aquece o tokenizador no tema atual: depois a troca de tema dura só o tempo do colorize.
   await monaco.editor.colorize(source.text, source.languageId, { tabSize });
-  if (themeId !== original) monaco.editor.setTheme(themeId);
+  const target = ensureMonacoTheme(themeId) || themeId;
+  if (target !== original) monaco.editor.setTheme(target);
   try {
     const html = await monaco.editor.colorize(source.text, source.languageId, { tabSize });
     const lines = tokensFromColorized(html);
     const count = source.text.split('\n').length;
     return lines.slice(0, count);
   } finally {
-    if (themeId !== original) monaco.editor.setTheme(original);
+    if (target !== original) monaco.editor.setTheme(original);
   }
 }
 
@@ -125,7 +127,7 @@ export async function openSnapDialog() {
   if (!source || !source.text.trim()) { toast('Abra um arquivo (ou selecione um trecho) para capturar.', 'info'); return null; }
 
   const ui = openToolDialog({ title: 'Agzos Snap', className: 'snap-dialog' });
-  const theme = select(Object.entries(THEMES).map(([id, t]) => [id, t.label]), currentMonacoTheme());
+  const theme = select(Object.entries(THEMES).map(([id, t]) => [id, t.label]), currentTheme().id);
   const background = select([['gradient', 'Gradiente Agzos'], ['solid', 'Sólido'], ['transparent', 'Transparente']], 'gradient');
   const solid = document.createElement('input');
   solid.type = 'color';

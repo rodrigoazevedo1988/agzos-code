@@ -5,7 +5,7 @@ const { pathToFileURL } = require('url');
 
 const load = () => import(pathToFileURL(path.join(__dirname, '../../src/renderer/scripts/ssh-utils.js')).href);
 
-test('remotePickerItems: hosts primeiro, ações, pasta remota habilitada (1.2.0)', async () => {
+test('remotePickerItems (janela local): hosts com botão de terminal, depois ações', async () => {
   const { remotePickerItems } = await load();
   const items = remotePickerItems({
     hosts: [
@@ -14,14 +14,31 @@ test('remotePickerItems: hosts primeiro, ações, pasta remota habilitada (1.2.0
     ],
     hasWsl: false,
   });
-  assert.deepEqual(items.map((i) => i.id), ['host:prod', 'host:web', 'connect', 'add', 'config', 'folder']);
+  assert.deepEqual(items.map((i) => i.id), ['host:prod', 'host:web', 'connect', 'add', 'config']);
   assert.equal(items[0].label, 'prod');
   assert.equal(items[0].description, 'deploy@10.0.0.5:2222');
   assert.equal(items[1].description, '');
-  const folder = items.find((i) => i.id === 'folder');
-  assert.equal(folder.disabled, undefined);
-  assert.equal(folder.badge, undefined);
+  // Ação principal = abrir pasta; terminal é botão secundário (Ctrl+Enter).
+  assert.deepEqual(items[0].buttons, [{ id: 'terminal', icon: 'square-terminal', title: 'Abrir terminal SSH (Ctrl+Enter)' }]);
   assert.equal(items.filter((i) => i.disabled).length, 0);
+});
+
+test('remotePickerItems (janela remota): ações do servidor primeiro, depois os hosts', async () => {
+  const { remotePickerItems } = await load();
+  const items = remotePickerItems({ hosts: [{ host: 'prod' }], remote: { authority: 'prod', label: 'prod' } });
+  assert.deepEqual(items.map((i) => i.id), ['remote:open-folder', 'remote:new-terminal', 'remote:disconnect', 'host:prod', 'connect', 'add', 'config']);
+  assert.equal(items[0].label, 'Abrir outra pasta neste servidor');
+  assert.equal(items[1].label, 'Novo terminal no servidor');
+  assert.equal(items[2].label, 'Desconectar');
+  assert.match(items[2].description, /prod/);
+});
+
+test('remotePickerItems (modo terminal, perfil "SSH…"): hosts sem botão extra, sem ações de pasta', async () => {
+  const { remotePickerItems } = await load();
+  const items = remotePickerItems({ hosts: [{ host: 'prod' }], mode: 'terminal', remote: { authority: 'prod', label: 'prod' } });
+  assert.deepEqual(items.map((i) => i.id), ['host:prod', 'connect', 'add', 'config']);
+  assert.equal(items[0].buttons, undefined);
+  assert.match(items.find((i) => i.id === 'connect').description, /terminal/);
 });
 
 test('remotePickerItems: WSL só quando o perfil existe', async () => {

@@ -59,7 +59,8 @@ test('Snap da seleção: prévia com marca d\'água, salvar PNG 2x pelo diálogo
 
     await app.evaluate(({ dialog: d }, p) => { d.showSaveDialog = async () => ({ canceled: false, filePath: p }); }, out);
     await dialog.locator('button', { hasText: 'Salvar PNG' }).click();
-    await expect.poll(() => fs.existsSync(out), { timeout: 15000 }).toBe(true);
+    // Espera a gravação terminar (o arquivo pode existir vazio por um instante).
+    await expect.poll(() => (fs.existsSync(out) ? fs.statSync(out).size : 0), { timeout: 15000 }).toBeGreaterThan(100);
     const size = pngSize(fs.readFileSync(out));
     expect(size.width).toBeGreaterThan(100);
     expect(size.height).toBeGreaterThan(50);
