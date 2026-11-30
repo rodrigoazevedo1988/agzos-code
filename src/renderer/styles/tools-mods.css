@@ -7,7 +7,7 @@
 .tool-dialog {
   width: min(760px, 92vw); max-height: 88vh; display: flex; flex-direction: column; gap: 12px;
   padding: 16px; background: var(--bg-soft, #181818); color: var(--fg, #eee);
-  border: 1px solid var(--line, #2e2e2e); border-radius: 8px; box-shadow: var(--shadow-lg);
+  border: 1px solid var(--line, #2e2e2e); border-radius: calc(8px * var(--r-scale, 1)); box-shadow: var(--shadow-lg);
 }
 .tool-dialog h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .tool-dialog-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
@@ -16,7 +16,7 @@
 .tool-field[hidden] { display: none; }
 .tool-field input[type="number"], .tool-field input[type="text"], .tool-field select {
   background: var(--bg, #0e0e0e); color: var(--fg); border: 1px solid var(--line-2, #3a3a3a);
-  border-radius: 4px; padding: 3px 6px; font: inherit;
+  border-radius: calc(4px * var(--r-scale, 1)); padding: 3px 6px; font: inherit;
 }
 .tool-field input[type="number"] { width: 64px; }
 .tool-mod-toggle { display: flex; align-items: center; gap: 6px; margin: 8px 0; font-size: 13px; }
@@ -26,7 +26,7 @@
 .tree-options { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 .tree-preview {
   margin: 0; flex: 1; min-height: 160px; max-height: 55vh; overflow: auto; padding: 10px 12px;
-  background: var(--bg, #0e0e0e); border: 1px solid var(--line, #2e2e2e); border-radius: 6px;
+  background: var(--bg, #0e0e0e); border: 1px solid var(--line, #2e2e2e); border-radius: calc(6px * var(--r-scale, 1));
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 12.5px;
   line-height: 1.45; white-space: pre; user-select: text;
 }
@@ -38,7 +38,7 @@
 .snap-options .tool-field input[type="text"] { width: 160px; }
 .snap-options .tool-field input[type="color"] { width: 32px; height: 22px; padding: 0; border: 0; background: none; }
 .snap-preview {
-  flex: 1; min-height: 300px; height: 52vh; width: 100%; border: 1px solid var(--line, #2e2e2e); border-radius: 6px;
+  flex: 1; min-height: 300px; height: 52vh; width: 100%; border: 1px solid var(--line, #2e2e2e); border-radius: calc(6px * var(--r-scale, 1));
   background: repeating-conic-gradient(#2a2a2a 0% 25%, #202020 0% 50%) 50% / 16px 16px;
 }
 .snap-info { font-size: 11px; color: var(--fg-mute); min-height: 14px; }

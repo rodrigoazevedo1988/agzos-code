@@ -33,6 +33,7 @@ let currentResults = [];
 // 'files' | 'commands' | 'line' | 'symbols' | 'text' | 'help' | 'pick'
 let currentMode = 'commands';
 let pickItems = []; // itens da lista de escolha (modo 'pick')
+let pickHooks = null; // { onActive(item), onCancel() } do seletor atual (ex.: prévia de tema)
 let recentFiles = []; // caminhos abertos pela barra, mais recente primeiro
 let restoreFocusTo = null; // foco de antes de abrir (volta no Esc)
 const RECENT_MAX = 10;
@@ -96,9 +97,9 @@ const COMMANDS = [
   { id: 'pref.shortcuts',       label: 'Preferências: Atalhos de Teclado',              hint: 'Ctrl+K Ctrl+S',  run: showShortcutsModal },
 
   // Temas e Performance
-  { id: 'theme.dark',           label: 'Preferências: Tema Agzos Dark',                 hint: '',               run: () => setTheme('agzos-dark') },
-  { id: 'theme.light',          label: 'Preferências: Tema Agzos Light',                hint: '',               run: () => setTheme('agzos-light') },
-  { id: 'theme.monokai',        label: 'Preferências: Tema Monokai',                    hint: '',               run: () => setTheme('monokai') },
+  { id: 'theme.pick',           label: 'Preferências: Tema de Cor…',                    hint: '',               run: (id) => (id ? setTheme(id) : pickColorTheme()) },
+  { id: 'theme.toggleMode',     label: 'Preferências: Alternar entre claro e escuro',   hint: '',               run: () => import('./theme-manager.js').then((m) => m.toggleMode()) },
+  { id: 'theme.followSystem',   label: 'Preferências: Seguir o tema do sistema (liga/desliga)', hint: '',       run: toggleFollowSystem },
   { id: 'icon.lucideColor',     label: 'Preferências: Ícones Lucide Colorido',          hint: '',               run: () => setIconTheme('lucide-color') },
   { id: 'icon.lucideMinimal',   label: 'Preferências: Ícones Lucide Minimalista',        hint: '',               run: () => setIconTheme('lucide-minimal') },
   { id: 'icon.badges',          label: 'Preferências: Ícones Badges (Seti)',            hint: '',               run: () => setIconTheme('badges') },
@@ -187,6 +188,7 @@ export function showCommandCenter(value = '') {
   const overlay = document.getElementById('cmd-overlay');
   const input = document.getElementById('cmd-input');
   if (!overlay || !input) return;
+  endPick(true);
   openOverlay(overlay);
   currentMode = null;
   input.value = value;
@@ -225,22 +227,50 @@ export function showGoToSymbol() {
  * buttons: [{ id, icon, title, run }] — ícones à direita do item (ação secundária);
  * Ctrl+Enter no item ativo roda o primeiro botão.
  * `title` (opcional) vira o placeholder do campo, como no quick pick do VS Code.
+ * `activeId` começa a seleção nesse item; `onActive(item)` roda a cada troca de
+ * seleção pelo teclado/busca (prévia ao vivo; clique em botão não dispara) e
+ * `onCancel()` quando o seletor fecha sem escolha (Esc, clique fora, outro modo).
  */
-export function showPicker({ placeholder = 'Escolha…', title = '', items = [] } = {}) {
+export function showPicker({ placeholder = 'Escolha…', title = '', items = [], activeId = null, onActive = null, onCancel = null } = {}) {
   if (title) placeholder = title;
   const overlay = document.getElementById('cmd-overlay');
   const input = document.getElementById('cmd-input');
   if (!overlay || !input) return;
+  endPick(true);
   currentMode = 'pick';
   querySeq++;
   pickItems = items.slice();
+  pickHooks = onActive || onCancel ? { onActive, onCancel } : null;
   openOverlay(overlay);
   input.placeholder = placeholder;
   input.value = '';
   currentResults = [...pickItems];
-  activeIndex = 0;
+  activeIndex = activeId ? Math.max(0, pickItems.findIndex((i) => i.id === activeId)) : 0;
   renderList();
   setTimeout(() => input.focus(), 20);
+}
+
+/** Fecha o ciclo do seletor: cancelado → onCancel (ex.: restaura o tema). */
+function endPick(cancelled) {
+  const hooks = pickHooks;
+  pickHooks = null;
+  if (cancelled && hooks?.onCancel) {
+    try { hooks.onCancel(); } catch (e) { console.warn('[paleta] onCancel', e); }
+  }
+}
+
+function notifyPickActive() {
+  if (currentMode !== 'pick' || !pickHooks?.onActive) return;
+  const item = currentResults[activeIndex];
+  if (item && !item.info && !item.disabled) {
+    try { pickHooks.onActive(item); } catch (e) { console.warn('[paleta] onActive', e); }
+  }
+}
+
+/** Enter/clique num item do seletor: encerra o ciclo sem cancelar e ativa. */
+function runPicked(item) {
+  if (currentMode === 'pick' && item && !item.info && !item.disabled) endPick(false);
+  activate(item);
 }
 
 function openOverlay(overlay) {
@@ -275,6 +305,7 @@ async function showPorts() {
 
 /** Fecha o popup. Com `restoreFocus`, devolve o foco a quem o tinha (Esc). */
 export function hideCommandPalette({ restoreFocus = true } = {}) {
+  endPick(true);
   const overlay = document.getElementById('cmd-overlay');
   if (!overlay || overlay.hidden) return;
   overlay.hidden = true;
@@ -312,7 +343,7 @@ export function setupCommandPalette() {
       btn.run();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      activate(currentResults[activeIndex]);
+      runPicked(currentResults[activeIndex]);
     }
   });
 
@@ -338,9 +369,12 @@ async function updateResults() {
       .map((r) => r.c);
     activeIndex = 0;
     renderList();
+    notifyPickActive();
     return;
   }
 
+  // Saiu do seletor (ex.: digitou '>'): cancela a prévia
+  if (currentMode === 'pick') endPick(true);
   const { mode, term } = parseQuery(val);
   currentMode = mode;
   input.placeholder = PLACEHOLDERS[mode] || '';
@@ -598,6 +632,7 @@ function moveActive(delta) {
   }
   activeIndex = i;
   renderList();
+  notifyPickActive();
 }
 
 /** Enter/clique num item: abre arquivo, roda comando ou troca de modo. */
@@ -739,7 +774,7 @@ function renderList() {
     }
     if (item.groupStart) li.classList.add('cmd-group-start');
 
-    li.addEventListener('click', () => activate(item));
+    li.addEventListener('click', () => runPicked(item));
     li.addEventListener('mouseenter', () => {
       activeIndex = idx;
       updateActiveVisual(list, activeIndex);
@@ -962,11 +997,36 @@ async function triggerAIAction(actionKey) {
 }
 
 async function setTheme(theme) {
-  const mod = await import('./editor.js');
-  mod.applyTheme(theme);
-  document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${theme}`;
-  State.settings.theme = theme;
-  await window.agzos.settings.save(State.settings);
+  const m = await import('./theme-manager.js');
+  await m.setTheme(theme);
+}
+
+/** Tema de Cor…: lista navegável com prévia ao vivo; Enter confirma, Esc restaura. */
+async function pickColorTheme() {
+  const m = await import('./theme-manager.js');
+  const Themes = window.AgzosThemes;
+  const current = m.currentTheme().id;
+  showPicker({
+    title: 'Tema de cor (↑/↓ mostram a prévia, Enter aplica, Esc volta)',
+    activeId: current,
+    items: Themes.THEMES.map((t) => ({
+      id: t.id,
+      label: t.label,
+      description: t.description || '',
+      icon: t.mode === 'dark' ? 'moon' : 'sun',
+      badge: t.id === current ? 'atual' : '',
+      run: () => m.setTheme(t.id),
+    })),
+    onActive: (item) => m.previewTheme(item.id),
+    onCancel: () => m.restorePreview(),
+  });
+}
+
+async function toggleFollowSystem() {
+  const m = await import('./theme-manager.js');
+  const on = !m.getAppearance().followSystem;
+  await m.setAppearance({ followSystem: on });
+  toast(on ? 'Tema: seguindo o sistema' : 'Tema: não segue mais o sistema', 'info', 1500);
 }
 
 async function setPerf(mode) {

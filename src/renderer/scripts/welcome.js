@@ -39,8 +39,7 @@ function buildWelcomeContent(overlay, opts) {
   overlay.innerHTML = '';
 
   // Logo SVG oficial (seleciona por tema)
-  const theme = State.settings.theme || 'agzos-dark';
-  const isLight = theme.includes('light');
+  const isLight = document.body.classList.contains('theme-mode-light');
   const logoFile = isLight ? 'assets/logo-full-light.svg' : 'assets/logo-full-dark.svg';
 
   const card = document.createElement('div');
@@ -101,8 +100,7 @@ export function showEditorWelcome() {
   const welcome = document.getElementById('welcome');
   if (!welcome) return;
 
-  const theme = State.settings.theme || 'agzos-dark';
-  const isLight = theme.includes('light');
+  const isLight = document.body.classList.contains('theme-mode-light');
   const logoFile = isLight ? 'assets/logo-full-light.svg' : 'assets/logo-full-dark.svg';
 
   welcome.innerHTML = `

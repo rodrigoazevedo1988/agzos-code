@@ -26,11 +26,15 @@ const monaco = (id, label, actionId, accel) => ({
   id, label, run: `monaco:${actionId}`, enabled: hasEditor, ...(accel ? { accel } : {}),
 });
 
-const THEMES = [
-  ['agzos-dark', 'Agzos Escuro', 'theme.dark'],
-  ['agzos-light', 'Agzos Claro', 'theme.light'],
-  ['monokai', 'Monokai', 'theme.monokai'],
-];
+// Temas do registro (themes/registry.js → globalThis.AgzosThemes no renderer).
+// Fora do renderer (testes em Node) fica só com os três temas da casa.
+const THEME_REGISTRY = globalThis.AgzosThemes;
+const FEATURED_THEMES = ['agzos-dark', 'agzos-light', 'monokai', 'terracota-dark', 'neon-dark', 'roxadao-dark',
+  'rosinha-light', 'rosao-dark', 'espacial-dark', 'verde-alien-dark'];
+const THEMES = THEME_REGISTRY
+  ? FEATURED_THEMES.map((id) => THEME_REGISTRY.getTheme(id)).filter(Boolean).map((t) => [t.id, t.label])
+  : [['agzos-dark', 'Agzos Escuro'], ['agzos-light', 'Agzos Claro'], ['monokai', 'Monokai']];
+const themeChecked = (value) => (c) => !c?.settings?.appearance?.followSystem && (c?.settings?.theme || 'agzos-dark') === value;
 const ICON_THEMES = [
   ['lucide-color', 'Lucide Colorido', 'icon.lucideColor'],
   ['lucide-minimal', 'Lucide Minimalista', 'icon.lucideMinimal'],
@@ -78,9 +82,15 @@ export const MENUS = [
           {
             id: 'pref.menu.theme',
             label: 'Tema',
-            submenu: THEMES.map(([value, label, run]) => ({
-              id: `pref.menu.theme.${value}`, label, run, checked: (c) => (c?.settings?.theme || 'agzos-dark') === value,
-            })),
+            submenu: [
+              { id: 'pref.menu.theme.pick', label: 'Tema de Cor…', run: 'theme.pick' },
+              { id: 'pref.menu.theme.toggleMode', label: 'Alternar entre Claro e Escuro', run: 'theme.toggleMode' },
+              { id: 'pref.menu.theme.followSystem', label: 'Seguir o Sistema', run: 'theme.followSystem', checked: (c) => !!c?.settings?.appearance?.followSystem },
+              SEP,
+              ...THEMES.map(([value, label]) => ({
+                id: `pref.menu.theme.${value}`, label, run: 'theme.pick', args: [value], checked: themeChecked(value),
+              })),
+            ],
           },
           {
             id: 'pref.menu.iconTheme',

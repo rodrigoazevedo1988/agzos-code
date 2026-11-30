@@ -6,9 +6,19 @@
 const { DEFAULT_FILES_EXCLUDE, normalizeFilesExclude } = require('./files-exclude');
 const fs = require('fs');
 const path = require('path');
+const Themes = require('../../renderer/themes/registry.js');
 
 const DEFAULT_SETTINGS = {
   theme: 'agzos-dark',
+  // Aparência (1.2.1). Normalização em normalizeAppearance; temas em renderer/themes/registry.js.
+  appearance: {
+    followSystem: false, // escolhe a variante clara/escura de `family` pelo tema do SO
+    family: 'agzos',
+    accentColor: '', // '' = destaque do tema; senão #RRGGBB
+    uiFontSize: 13, // 11–18 (px)
+    density: 'comfortable', // compact | comfortable
+    radius: 'soft', // square | soft | round
+  },
   iconTheme: 'lucide-color', // lucide-color | lucide-minimal | badges | emoji
   performanceMode: 'balanced', // economy | balanced | high
   telemetry: false,
@@ -328,6 +338,31 @@ function normalizeToolModules(v) {
   };
 }
 
+const DENSITIES = ['compact', 'comfortable'];
+const RADII = ['square', 'soft', 'round'];
+
+/** Tema inexistente → agzos-dark. */
+function normalizeTheme(value) {
+  return Themes.isThemeId(value) ? value : DEFAULT_SETTINGS.theme;
+}
+
+/** Aparência (1.2.1): campo a campo; inválido volta ao padrão. */
+function normalizeAppearance(value, theme) {
+  const def = DEFAULT_SETTINGS.appearance;
+  const v = isPlainObject(value) ? value : {};
+  const size = v.uiFontSize;
+  const families = Themes.families().map((f) => f.id);
+  const fallbackFamily = Themes.getTheme(normalizeTheme(theme))?.family || def.family;
+  return {
+    followSystem: typeof v.followSystem === 'boolean' ? v.followSystem : def.followSystem,
+    family: families.includes(v.family) ? v.family : fallbackFamily,
+    accentColor: Themes.normalizeAccent(v.accentColor),
+    uiFontSize: Number.isInteger(size) && size >= 11 && size <= 18 ? size : def.uiFontSize,
+    density: DENSITIES.includes(v.density) ? v.density : def.density,
+    radius: RADII.includes(v.radius) ? v.radius : def.radius,
+  };
+}
+
 const SNIPPET_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 
 /** Valores inválidos de `modules` voltam ao padrão (campo a campo; listas item a item). */
@@ -426,6 +461,8 @@ function loadSettings(filePath) {
   merged.aiSkills = normalizeAiSkills(parsed.aiSkills);
   merged.modules = normalizeModules(parsed.modules);
   merged.window = normalizeWindow(parsed.window);
+  merged.theme = normalizeTheme(parsed.theme);
+  merged.appearance = normalizeAppearance(parsed.appearance, merged.theme);
   merged.files = { ...(isPlainObject(parsed.files) ? parsed.files : {}), exclude: normalizeFilesExclude(parsed.files?.exclude) };
   return merged;
 }
@@ -485,5 +522,5 @@ function migrateLegacySecrets(settings, store) {
 }
 
 module.exports = {
-  DEFAULT_SETTINGS, normalizeAiPanel, normalizeAiAgent, normalizeAiSkills, normalizeModules, normalizeWindow, loadSettings, saveSettings, migrateLegacySecrets,
+  DEFAULT_SETTINGS, normalizeTheme, normalizeAppearance, normalizeAiPanel, normalizeAiAgent, normalizeAiSkills, normalizeModules, normalizeWindow, loadSettings, saveSettings, migrateLegacySecrets,
 };

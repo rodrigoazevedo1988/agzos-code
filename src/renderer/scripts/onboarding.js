@@ -13,6 +13,7 @@
 
 import { lucideIcon } from './lucide.js';
 import { toast } from './toast.js';
+import { setTheme, setAppearance, applyAppearance, effectiveThemeId } from './theme-manager.js';
 
 const State = window.AgzosState;
 
@@ -60,9 +61,9 @@ export function exitOnboarding(opts = {}) {
     State.settings.onboardingCompleted = true;
     State.settings.onboardingAnswers = answers;
     if (answers.theme) {
+      // setTheme grava; "Seguir o sistema" (answers.followSystem) já foi aplicado no clique.
       State.settings.theme = answers.theme;
-      document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${answers.theme}`;
-      import('./editor.js').then((m) => m.applyTheme(answers.theme));
+      applyAppearance();
     }
     window.agzos.settings.save(State.settings);
     toast('Onboarding concluído! 🚀', 'success', 3000);
@@ -186,8 +187,7 @@ function renderStep(overlay) {
 /* -------------------- step renderers -------------------- */
 
 function renderWelcomeStep(host) {
-  const theme = State.settings.theme || 'agzos-dark';
-  const isLight = theme.includes('light');
+  const isLight = document.body.classList.contains('theme-mode-light');
   const logoFile = isLight ? 'assets/logo-full-light.svg' : 'assets/logo-full-dark.svg';
   const hero = document.createElement('div');
   hero.className = 'onb-hero';
@@ -228,42 +228,73 @@ function renderWelcomeStep(host) {
   host.appendChild(hero);
 }
 
+// Destaques do registro de temas (todos ficam em Configurações › Aparência & Temas).
+const ONB_THEMES = ['agzos-dark', 'agzos-light', 'monokai', 'terracota-dark', 'neon-dark', 'roxadao-dark',
+  'rosinha-light', 'espacial-dark', 'verde-alien-dark'];
+
 function renderThemeStep(host) {
-  const themes = [
-    { id: 'agzos-dark', name: 'Agzos Dark', desc: 'Preto + vermelho, a cara Agzos', icon: 'moon' },
-    { id: 'agzos-light', name: 'Agzos Light', desc: 'Fundo branco, mesmo DNA', icon: 'sun' },
-    { id: 'monokai', name: 'Monokai', desc: 'Clássico, alto contraste', icon: 'palette' },
-    { id: 'auto', name: 'Seguir sistema', desc: 'Muda junto com seu OS', icon: 'monitor' },
-  ];
-  const current = answers.theme || State.settings.theme || 'agzos-dark';
+  const Themes = window.AgzosThemes;
+  const themes = ONB_THEMES.map((id) => Themes.getTheme(id)).filter(Boolean);
+  const followOn = !!State.settings.appearance?.followSystem;
+  const current = followOn ? 'auto' : (answers.theme || State.settings.theme || 'agzos-dark');
   // Tema pré-selecionado também é a escolha do usuário se ele não clicar em outro
-  if (!answers.theme) answers.theme = current;
+  if (!answers.theme) answers.theme = followOn ? (State.settings.theme || 'agzos-dark') : current;
   const grid = document.createElement('div');
-  grid.className = 'onb-theme-grid';
-  themes.forEach((t) => {
+  grid.className = 'onb-theme-grid onb-theme-grid-wide';
+  const select = (card) => {
+    grid.querySelectorAll('.onb-theme-card').forEach((c) => c.classList.remove('selected'));
+    card.classList.add('selected');
+  };
+  for (const t of themes) {
     const card = document.createElement('button');
+    card.type = 'button';
     card.className = `onb-theme-card ${current === t.id ? 'selected' : ''}`;
-    card.innerHTML = `
-      <div class="onb-theme-icon"></div>
-      <div class="onb-theme-name">${t.name}</div>
-      <div class="onb-theme-desc">${t.desc}</div>
-    `;
-    card.querySelector('.onb-theme-icon').appendChild(lucideIcon(t.icon, { size: 22, strokeWidth: 1.8 }));
+    card.dataset.themeId = t.id;
+    const swatch = document.createElement('div');
+    swatch.className = 'onb-theme-swatch';
+    swatch.style.background = t.colors.bg;
+    swatch.style.borderColor = t.colors.line;
+    for (const color of [t.colors.accent, t.syntax.keyword, t.syntax.string, t.syntax.function]) {
+      const dot = document.createElement('i');
+      dot.style.background = color;
+      swatch.append(dot);
+    }
+    const name = document.createElement('div');
+    name.className = 'onb-theme-name';
+    name.textContent = t.label;
+    const desc = document.createElement('div');
+    desc.className = 'onb-theme-desc';
+    desc.textContent = t.description || '';
+    card.append(swatch, name, desc);
     card.addEventListener('click', async () => {
-      answers.theme = t.id === 'auto' ? null : t.id;
-      if (t.id === 'auto') {
-        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        answers.theme = prefersDark ? 'agzos-dark' : 'agzos-light';
-      }
-      document.body.className = document.body.className.replace(/theme-[\w-]+/g, '').trim() + ` theme-${answers.theme}`;
-      const mod = await import('./editor.js');
-      mod.applyTheme(answers.theme);
-      grid.querySelectorAll('.onb-theme-card').forEach((c) => c.classList.remove('selected'));
-      card.classList.add('selected');
+      answers.theme = t.id;
+      answers.followSystem = false;
+      await setTheme(t.id, { persist: false });
+      if (State.settings.appearance?.followSystem) await setAppearance({ followSystem: false });
+      select(card);
     });
     grid.appendChild(card);
+  }
+  const auto = document.createElement('button');
+  auto.type = 'button';
+  auto.className = `onb-theme-card ${current === 'auto' ? 'selected' : ''}`;
+  auto.dataset.themeId = 'auto';
+  auto.innerHTML = '<div class="onb-theme-icon"></div><div class="onb-theme-name">Seguir sistema</div><div class="onb-theme-desc">Claro ou escuro junto com o seu sistema</div>';
+  auto.querySelector('.onb-theme-icon').appendChild(lucideIcon('monitor', { size: 22, strokeWidth: 1.8 }));
+  auto.addEventListener('click', async () => {
+    const family = Themes.getTheme(answers.theme)?.family || 'agzos';
+    await setAppearance({ followSystem: true, family });
+    answers.followSystem = true;
+    answers.theme = effectiveThemeId();
+    State.settings.theme = answers.theme;
+    select(auto);
   });
+  grid.appendChild(auto);
   host.appendChild(grid);
+  const more = document.createElement('p');
+  more.className = 'onb-theme-more';
+  more.textContent = `Mais ${Themes.THEMES.length - themes.length} temas, cor de destaque e densidade em Configurações › Aparência & Temas.`;
+  host.appendChild(more);
 }
 
 function renderMigrateStep(host) {

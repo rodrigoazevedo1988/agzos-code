@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="styles/editor-mods.css" />
   <link rel="stylesheet" href="styles/remote.css" />
   <link rel="stylesheet" href="styles/command-center.css" />
+  <link rel="stylesheet" href="styles/themes.css" />
 </head>
 
 <body class="theme-agzos-dark">
@@ -238,6 +239,8 @@
   <!-- State global (window.AgzosState) — script clássico, roda antes dos módulos ESM.
        Sem ele todo módulo lê State = undefined e o boot quebra (tela preta). -->
   <script src="scripts/state.js"></script>
+  <!-- Registro de temas (window.AgzosThemes) — script clássico, usado também pelo main -->
+  <script src="themes/registry.js"></script>
   <script src="vendor/marked/marked.umd.js"></script>
   <script src="vendor/dompurify/purify.min.js"></script>
   <!-- App principal (ESM) -->

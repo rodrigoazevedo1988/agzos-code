@@ -28,6 +28,14 @@ module.exports = [
     },
   },
   {
+    // Registro de temas: script clássico usado pelo renderer (window) e pelo main (require).
+    files: ['src/renderer/themes/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: { module: 'writable' },
+    },
+  },
+  {
     files: ['src/renderer/scripts/state.js'],
     languageOptions: {
       sourceType: 'script',
