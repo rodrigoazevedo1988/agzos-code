@@ -4,6 +4,7 @@
  */
 
 const { DEFAULT_FILES_EXCLUDE, normalizeFilesExclude } = require('./files-exclude');
+const { normalizeIconTheme } = require('./icon-theme-ids');
 const fs = require('fs');
 const path = require('path');
 const Themes = require('../../renderer/themes/registry.js');
@@ -19,7 +20,7 @@ const DEFAULT_SETTINGS = {
     density: 'comfortable', // compact | comfortable
     radius: 'soft', // square | soft | round
   },
-  iconTheme: 'lucide-color', // lucide-color | lucide-minimal | badges | emoji
+  iconTheme: 'lucide-color', // id de lib/icon-theme-ids.js (normalizeIconTheme)
   performanceMode: 'balanced', // economy | balanced | high
   telemetry: false,
   fontSize: 14,
@@ -463,6 +464,7 @@ function loadSettings(filePath) {
   merged.window = normalizeWindow(parsed.window);
   merged.theme = normalizeTheme(parsed.theme);
   merged.appearance = normalizeAppearance(parsed.appearance, merged.theme);
+  merged.iconTheme = normalizeIconTheme(parsed.iconTheme);
   merged.files = { ...(isPlainObject(parsed.files) ? parsed.files : {}), exclude: normalizeFilesExclude(parsed.files?.exclude) };
   return merged;
 }
@@ -522,5 +524,5 @@ function migrateLegacySecrets(settings, store) {
 }
 
 module.exports = {
-  DEFAULT_SETTINGS, normalizeTheme, normalizeAppearance, normalizeAiPanel, normalizeAiAgent, normalizeAiSkills, normalizeModules, normalizeWindow, loadSettings, saveSettings, migrateLegacySecrets,
+  DEFAULT_SETTINGS, normalizeIconTheme, normalizeTheme, normalizeAppearance, normalizeAiPanel, normalizeAiAgent, normalizeAiSkills, normalizeModules, normalizeWindow, loadSettings, saveSettings, migrateLegacySecrets,
 };

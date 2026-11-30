@@ -26,6 +26,7 @@ import { setTheme, applyAppearance, APPEARANCE_DEFAULTS } from './theme-manager.
 import { applyTerminalFontSize } from './terminal.js';
 import { matchShortcut } from './keymap.js';
 import { clampNumber, resetModalOwnedSettings } from './ui-utils.js';
+import { ICON_THEMES } from './icon-theme.js';
 
 const State = window.AgzosState;
 
@@ -234,18 +235,11 @@ const SETTINGS_DEF = [
     desc: 'Estilo dos ícones exibidos na árvore de arquivos e nas abas.',
     categories: ['commonlyUsed', 'appearance'],
     type: 'select',
-    options: [
-      { value: 'lucide-color', label: 'Lucide Moderno (Colorido)' },
-      { value: 'lucide-minimal', label: 'Lucide Minimalista' },
-      { value: 'badges', label: 'Badges Técnicos (Seti)' },
-      { value: 'emoji', label: 'Emoji Clássico' },
-    ],
+    // Todos os temas do registro (icon-themes/registry.js); a galeria fica em Aparência & Temas.
+    options: ICON_THEMES.map((t) => ({ value: t.id, label: t.label })),
     apply: async (val) => {
-      State.settings.iconTheme = val;
-      const fileTreeMod = await import('./file-tree.js');
-      fileTreeMod.refreshTree(true);
-      const tabsMod = await import('./tabs.js');
-      tabsMod.renderTabs();
+      const { applyIconTheme } = await import('./icon-theme-apply.js');
+      await applyIconTheme(val, { persist: false });
     },
     snippets: {
       enabled: true,
@@ -1115,9 +1109,13 @@ function renderContentHtml() {
     items = items.filter((item) => item.categories.includes(activeCategory));
   }
 
-  // Aparência: galeria de temas antes dos itens (montada por theme-settings.js)
+  // Aparência: galeria de temas de cor (theme-settings.js) e, logo abaixo, a de
+  // temas de ícones (icon-theme-gallery.js), antes dos itens
   const prefixHtml = !query && activeCategory === 'appearance'
     ? '<div class="settings-section-card theme-gallery-card" id="theme-gallery-host"></div>'
+      + '<div class="settings-section-card theme-gallery-card" id="icon-theme-gallery-card"><h3 class="settings-section-title">Temas de ícones</h3>'
+      + '<p class="setting-item-desc">Clique num tema para aplicar no Explorer, nas abas, no Quick Open e no Git. Também na paleta: <code>Preferências: Tema de Ícones…</code></p>'
+      + '<div id="icon-theme-gallery-host"></div></div>'
     : '';
 
   // Seções especiais extras para IA, Git, OTA e Privacidade quando na aba específica ou sem busca restrita
@@ -1377,6 +1375,12 @@ function bindContentEvents() {
   if (githubHost) import('./github-settings.js').then((m) => m.mountGithubSettings(githubHost));
   const themeGalleryHost = document.getElementById('theme-gallery-host');
   if (themeGalleryHost) import('./theme-settings.js').then((m) => m.mountThemeGallery(themeGalleryHost));
+  const iconGalleryHost = document.getElementById('icon-theme-gallery-host');
+  if (iconGalleryHost) {
+    import('./icon-theme-gallery.js').then((m) => m.mountIconThemeGallery(iconGalleryHost, {
+      onPick: (id) => updateSetting('iconTheme', id),
+    }));
+  }
   const snippetVarsHost = document.getElementById('snippets-vars-host');
   if (snippetVarsHost) import('./snippets-settings.js').then((m) => m.mountSnippetVariables(snippetVarsHost, { notify: notifyModules }));
 

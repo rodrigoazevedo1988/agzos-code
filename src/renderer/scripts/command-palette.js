@@ -9,7 +9,7 @@
  */
 
 import { perfLabel } from './labels.js';
-import { renderFileIcon } from './icon-theme.js';
+import { renderFileIcon, ICON_THEME_REGISTRY, styleLabel } from './icon-theme.js';
 import { toast } from './toast.js';
 import { lucideIcon } from './lucide.js';
 import { isQuickOpenResultCurrent, quickOpenEnterAction } from './ui-utils.js';
@@ -104,6 +104,7 @@ const COMMANDS = [
   { id: 'icon.lucideMinimal',   label: 'Preferências: Ícones Lucide Minimalista',        hint: '',               run: () => setIconTheme('lucide-minimal') },
   { id: 'icon.badges',          label: 'Preferências: Ícones Badges (Seti)',            hint: '',               run: () => setIconTheme('badges') },
   { id: 'icon.emoji',           label: 'Preferências: Ícones Emojis',                   hint: '',               run: () => setIconTheme('emoji') },
+  { id: 'pref.iconTheme',       label: 'Preferências: Tema de Ícones…',                 hint: '',               run: () => pickIconTheme() },
   { id: 'perf.economy',         label: 'Performance: Modo Economia',                    hint: '',               run: () => setPerf('economy') },
   { id: 'perf.balanced',        label: 'Performance: Modo Balanceado',                  hint: '',               run: () => setPerf('balanced') },
   { id: 'perf.high',            label: 'Performance: Modo Alta Performance',            hint: '',               run: () => setPerf('high') },
@@ -1040,13 +1041,38 @@ async function setPerf(mode) {
 }
 
 async function setIconTheme(theme) {
-  State.settings.iconTheme = theme;
-  await window.agzos.settings.save(State.settings);
-  const fileTreeMod = await import('./file-tree.js');
-  fileTreeMod.refreshTree(true);
-  const tabsMod = await import('./tabs.js');
-  tabsMod.renderTabs();
-  toast(`Tema de ícones: ${theme}`, 'info', 1500);
+  const { applyIconTheme } = await import('./icon-theme-apply.js');
+  const id = await applyIconTheme(theme);
+  const label = ICON_THEME_REGISTRY.find((t) => t.id === id)?.label || id;
+  toast(`Tema de ícones: ${label}`, 'info', 1500);
+}
+
+/** "Preferências: Tema de Ícones…": prévia ao vivo ao navegar; Enter confirma, Esc restaura. */
+function pickIconTheme() {
+  const original = State.settings?.iconTheme || 'lucide-color';
+  let previewed = original;
+  const preview = (id) => {
+    if (!id || id === previewed) return;
+    previewed = id;
+    import('./icon-theme-apply.js').then((m) => m.applyIconTheme(id, { persist: false }));
+  };
+  showPicker({
+    title: 'Tema de ícones (setas pré-visualizam, Enter aplica, Esc cancela)',
+    activeId: original,
+    items: ICON_THEME_REGISTRY.map((t) => ({
+      id: t.id,
+      label: t.label,
+      description: styleLabel(t.style),
+      badge: t.id === original ? 'atual' : '',
+      run: () => { previewed = t.id; return setIconTheme(t.id); },
+    })),
+    onActive: (item) => preview(item?.id),
+    onCancel: () => {
+      if (previewed === original) return;
+      previewed = original;
+      import('./icon-theme-apply.js').then((m) => m.applyIconTheme(original, { persist: false }));
+    },
+  });
 }
 
 async function importVSCodeDialog() {
