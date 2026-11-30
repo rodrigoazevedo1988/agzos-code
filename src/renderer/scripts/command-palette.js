@@ -13,6 +13,10 @@ import { renderFileIcon } from './icon-theme.js';
 import { toast } from './toast.js';
 import { lucideIcon } from './lucide.js';
 import { isQuickOpenResultCurrent, quickOpenEnterAction } from './ui-utils.js';
+import {
+  parseQuery, parseLineColumn, clampPosition, markdownSymbols, flattenNavigationTree, symbolKindLabel, QUICK_ACCESS,
+} from './command-center-utils.js';
+import { positionPalette } from './command-center.js';
 
 const State = window.AgzosState;
 
@@ -26,8 +30,22 @@ let cacheGen = 0;
 let querySeq = 0; // incrementa a cada busca/abertura; resultados antigos são descartados
 let activeIndex = 0;
 let currentResults = [];
-let currentMode = 'commands'; // 'commands' | 'files' | 'pick'
+// 'files' | 'commands' | 'line' | 'symbols' | 'text' | 'help' | 'pick'
+let currentMode = 'commands';
 let pickItems = []; // itens da lista de escolha (modo 'pick')
+let recentFiles = []; // caminhos abertos pela barra, mais recente primeiro
+let restoreFocusTo = null; // foco de antes de abrir (volta no Esc)
+const RECENT_MAX = 10;
+const SYMBOLS_TIMEOUT_MS = 8000;
+
+const PLACEHOLDERS = {
+  files: 'Buscar arquivos por nome (digite ? para ver os prefixos)…',
+  commands: 'Digite um comando…',
+  line: 'Ir para linha[:coluna]…',
+  symbols: 'Ir para símbolo no editor…',
+  text: 'Buscar texto nos arquivos…',
+  help: 'Prefixos da barra',
+};
 
 const COMMANDS = [
   // Arquivo & Workspace
@@ -43,7 +61,8 @@ const COMMANDS = [
   { id: 'markdown.preview',     label: 'Markdown: Abrir Pré-visualização na Aba Atual', hint: '',               run: () => import('./editor.js').then((m) => m.openMarkdownPreview(State.activePath, 'tab')) },
   { id: 'editor.find',          label: 'Editor: Localizar no Arquivo',                  hint: 'Ctrl+F',         run: () => triggerEditorAction('actions.find') },
   { id: 'editor.replace',       label: 'Editor: Substituir no Arquivo',                 hint: 'Ctrl+H',         run: () => triggerEditorAction('editor.action.startFindReplaceAction') },
-  { id: 'editor.gotoLine',      label: 'Editor: Ir para Linha/Coluna…',                 hint: 'Ctrl+G',         run: () => triggerEditorAction('editor.action.gotoLine') },
+  { id: 'editor.gotoLine',      label: 'Editor: Ir para Linha/Coluna…',                 hint: 'Ctrl+G',         run: () => setTimeout(showGoToLine, 0) },
+  { id: 'editor.gotoSymbol',    label: 'Editor: Ir para Símbolo no Editor…',            hint: 'Ctrl+Shift+O',   run: () => setTimeout(showGoToSymbol, 0) },
   { id: 'editor.format',        label: 'Editor: Formatar Documento',                    hint: 'Shift+Alt+F',    run: () => triggerEditorAction('editor.action.formatDocument') },
   { id: 'editor.toggleWordWrap',label: 'Editor: Alternar Quebra Automática de Linha',   hint: 'Alt+Z',          run: toggleWordWrap },
   { id: 'editor.zoomIn',        label: 'Editor: Aumentar Fonte (Zoom In)',              hint: 'Ctrl+=',         run: () => zoomFont(1) },
@@ -159,53 +178,52 @@ export function runCommand(id, ...args) {
   return true;
 }
 
-export async function showQuickOpen() {
+/**
+ * Abre o Quick Open unificado (barra central) com `value` já digitado.
+ * O prefixo decide o modo: (nada) arquivos, > comandos, : linha, @ símbolos,
+ * % texto, ? ajuda. O popup fica ancorado abaixo da barra (positionPalette).
+ */
+export function showCommandCenter(value = '') {
   const overlay = document.getElementById('cmd-overlay');
   const input = document.getElementById('cmd-input');
   if (!overlay || !input) return;
-
-  currentMode = 'files';
-  overlay.hidden = false;
-  input.placeholder = 'Buscar arquivos por nome (digite > para comandos)…';
-  input.value = '';
-  const seq = ++querySeq;
+  openOverlay(overlay);
+  currentMode = null;
+  input.value = value;
   // Limpa a lista na hora (sem resultados de uma abertura anterior)
   currentResults = [];
   activeIndex = 0;
-  renderList();
-  setTimeout(() => input.focus(), 20);
+  const done = updateResults();
+  setTimeout(() => {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, 20);
+  return done;
+}
 
-  const files = await ensureWorkspaceFilesLoaded();
-  if (!isQuickOpenResultCurrent({
-    seq, currentSeq: querySeq, mode: currentMode, value: '', currentValue: input.value, visible: !overlay.hidden,
-  })) return;
-  currentResults = files.slice(0, 50);
-  activeIndex = 0;
-  renderList();
+export async function showQuickOpen() {
+  return showCommandCenter('');
 }
 
 export function showCommandPalette() {
-  const overlay = document.getElementById('cmd-overlay');
-  const input = document.getElementById('cmd-input');
-  if (!overlay || !input) return;
+  showCommandCenter('> ');
+}
 
-  currentMode = 'commands';
-  querySeq++;
-  overlay.hidden = false;
-  input.placeholder = 'Digite um comando…';
-  input.value = '> ';
-  currentResults = [...COMMANDS];
-  activeIndex = 0;
-  renderList();
-  setTimeout(() => {
-    input.focus();
-    input.setSelectionRange(2, 2);
-  }, 20);
+/** Ctrl+G: a barra com ':' (ir para linha[:coluna] no editor ativo). */
+export function showGoToLine() {
+  showCommandCenter(':');
+}
+
+/** Ctrl+Shift+O: a barra com '@' (símbolos do editor ativo). */
+export function showGoToSymbol() {
+  showCommandCenter('@');
 }
 
 /**
  * Lista de escolha na paleta (ex.: perfis de terminal, conexão remota).
- * items: [{ label, hint?, description?, icon?, badge?, disabled?, id?, run }]
+ * items: [{ label, hint?, description?, icon?, badge?, disabled?, id?, run, buttons? }]
+ * buttons: [{ id, icon, title, run }] — ícones à direita do item (ação secundária);
+ * Ctrl+Enter no item ativo roda o primeiro botão.
  * `title` (opcional) vira o placeholder do campo, como no quick pick do VS Code.
  */
 export function showPicker({ placeholder = 'Escolha…', title = '', items = [] } = {}) {
@@ -216,13 +234,23 @@ export function showPicker({ placeholder = 'Escolha…', title = '', items = [] 
   currentMode = 'pick';
   querySeq++;
   pickItems = items.slice();
-  overlay.hidden = false;
+  openOverlay(overlay);
   input.placeholder = placeholder;
   input.value = '';
   currentResults = [...pickItems];
   activeIndex = 0;
   renderList();
   setTimeout(() => input.focus(), 20);
+}
+
+function openOverlay(overlay) {
+  if (overlay.hidden) {
+    const active = document.activeElement;
+    restoreFocusTo = active && active !== document.body && !overlay.contains(active) ? active : null;
+  }
+  overlay.hidden = false;
+  positionPalette();
+  document.getElementById('command-center')?.classList.add('cc-open');
 }
 
 async function pickTerminalProfile() {
@@ -245,9 +273,16 @@ async function showPorts() {
   m.refreshPorts();
 }
 
-export function hideCommandPalette() {
+/** Fecha o popup. Com `restoreFocus`, devolve o foco a quem o tinha (Esc). */
+export function hideCommandPalette({ restoreFocus = true } = {}) {
   const overlay = document.getElementById('cmd-overlay');
-  if (overlay) overlay.hidden = true;
+  if (!overlay || overlay.hidden) return;
+  overlay.hidden = true;
+  querySeq++;
+  document.getElementById('command-center')?.classList.remove('cc-open');
+  const target = restoreFocusTo;
+  restoreFocusTo = null;
+  if (restoreFocus && target?.isConnected && typeof target.focus === 'function') target.focus();
 }
 
 export function setupCommandPalette() {
@@ -255,82 +290,337 @@ export function setupCommandPalette() {
   const input = document.getElementById('cmd-input');
   if (!overlay || !input) return;
 
-  input.addEventListener('input', async () => {
-    const val = input.value;
-    const seq = ++querySeq;
+  const iconHost = overlay.querySelector('.cmd-palette-input-icon');
+  if (iconHost && !iconHost.firstChild) iconHost.appendChild(lucideIcon('search', { size: 16, strokeWidth: 1.8 }));
 
-    if (currentMode === 'pick' && !val.startsWith('>')) {
-      const q = val.trim().toLowerCase();
-      currentResults = pickItems
-        .map((c) => ({ c, score: Math.max(fuzzyScore(c.label, q), c.description ? fuzzyScore(c.description, q) - 1 : -1) }))
-        .filter((r) => r.score >= 0)
-        .sort((a, b) => b.score - a.score)
-        .map((r) => r.c);
-    } else if (val.startsWith('>')) {
-      // Modo comandos
-      currentMode = 'commands';
-      input.placeholder = 'Digite um comando…';
-      const q = val.slice(1).trim().toLowerCase();
-      currentResults = COMMANDS
-        .map((c) => ({ c, score: fuzzyScore(c.label, q) }))
-        .filter((r) => r.score >= 0)
-        .sort((a, b) => b.score - a.score)
-        .map((r) => r.c);
-    } else {
-      // Modo arquivos (Quick Open)
-      currentMode = 'files';
-      input.placeholder = 'Buscar arquivos por nome (digite > para comandos)…';
-      const files = await ensureWorkspaceFilesLoaded();
-      // Outra tecla/modo chegou enquanto varria o disco: descarta este resultado
-      if (!isQuickOpenResultCurrent({
-        seq, currentSeq: querySeq, mode: currentMode, value: val, currentValue: input.value, visible: !overlay.hidden,
-      })) return;
-
-      const q = val.trim().toLowerCase();
-      if (!q) {
-        currentResults = files.slice(0, 50);
-      } else {
-        currentResults = files
-          .map((file) => ({
-            file,
-            score: Math.max(fuzzyScore(file.name, q) * 1.5, fuzzyScore(file.relativePath, q)),
-          }))
-          .filter((r) => r.score >= 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 50)
-          .map((r) => r.file);
-      }
-    }
-
-    activeIndex = 0;
-    renderList();
-  });
+  input.addEventListener('input', () => { updateResults(); });
 
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       hideCommandPalette();
     } else if (e.key === 'ArrowDown') {
-      activeIndex = (activeIndex + 1) % Math.max(1, currentResults.length);
-      renderList();
+      moveActive(1);
       e.preventDefault();
     } else if (e.key === 'ArrowUp') {
-      activeIndex = (activeIndex - 1 + currentResults.length) % Math.max(1, currentResults.length);
-      renderList();
+      moveActive(-1);
       e.preventDefault();
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && currentMode === 'pick') {
+      e.preventDefault();
+      const btn = currentResults[activeIndex]?.buttons?.[0];
+      if (!btn || typeof btn.run !== 'function') return;
+      hideCommandPalette();
+      btn.run();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      const item = currentResults[activeIndex];
-      const action = quickOpenEnterAction(currentMode === 'pick' ? 'commands' : currentMode, item);
-      if (!action) return;
-      hideCommandPalette();
-      if (action === 'run') item.run();
-      else import('./editor.js').then((m) => m.openFile(item.path));
+      activate(currentResults[activeIndex]);
     }
   });
 
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) hideCommandPalette();
+    if (e.target === overlay) hideCommandPalette({ restoreFocus: false });
   });
+}
+
+/** Recalcula a lista conforme o texto (e o prefixo) do campo. */
+async function updateResults() {
+  const overlay = document.getElementById('cmd-overlay');
+  const input = document.getElementById('cmd-input');
+  if (!overlay || !input) return;
+  const val = input.value;
+  const seq = ++querySeq;
+
+  if (currentMode === 'pick' && !val.startsWith('>')) {
+    const q = val.trim().toLowerCase();
+    currentResults = pickItems
+      .map((c) => ({ c, score: Math.max(fuzzyScore(c.label, q), c.description ? fuzzyScore(c.description, q) - 1 : -1) }))
+      .filter((r) => r.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .map((r) => r.c);
+    activeIndex = 0;
+    renderList();
+    return;
+  }
+
+  const { mode, term } = parseQuery(val);
+  currentMode = mode;
+  input.placeholder = PLACEHOLDERS[mode] || '';
+  const stale = () => seq !== querySeq || overlay.hidden || input.value !== val;
+
+  if (mode === 'commands') {
+    const q = term.toLowerCase();
+    currentResults = COMMANDS
+      .map((c) => ({ c, score: fuzzyScore(c.label, q) }))
+      .filter((r) => r.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .map((r) => r.c);
+  } else if (mode === 'help') {
+    currentResults = helpItems();
+  } else if (mode === 'text') {
+    currentResults = textItems(term);
+  } else if (mode === 'line') {
+    const editor = await activeTextEditor();
+    if (stale()) return;
+    currentResults = lineItems(editor, term);
+  } else if (mode === 'symbols') {
+    const editor = await activeTextEditor();
+    if (stale()) return;
+    if (!editor) {
+      currentResults = [info('Abra um arquivo no editor para ver os símbolos.')];
+    } else {
+      currentResults = [info('Lendo símbolos…')];
+      activeIndex = 0;
+      renderList();
+      const symbols = await documentSymbols(editor);
+      if (stale()) return;
+      currentResults = symbolItems(editor, symbols, term);
+    }
+  } else {
+    // Arquivos (Quick Open). Vazio: atalhos dos modos + recentes na hora.
+    const q = term.toLowerCase();
+    if (!q) {
+      currentResults = [...shortcutItems(), ...recentEntries()];
+      activeIndex = firstFileIndex();
+      renderList();
+    }
+    const files = await ensureWorkspaceFilesLoaded();
+    // Outra tecla/modo chegou enquanto varria o disco: descarta este resultado
+    if (!isQuickOpenResultCurrent({
+      seq, currentSeq: querySeq, mode: currentMode, value: val, currentValue: input.value, visible: !overlay.hidden,
+    })) return;
+    if (!q) {
+      const recent = recentEntries();
+      const seen = new Set(recent.map((f) => f.path));
+      const rest = files.filter((f) => !seen.has(f.path)).slice(0, Math.max(0, 50 - recent.length));
+      if (rest.length && recent.length) rest[0] = { ...rest[0], groupStart: 'arquivos' };
+      currentResults = [...shortcutItems(), ...recent, ...rest];
+      activeIndex = firstFileIndex();
+      renderList();
+      return;
+    }
+    currentResults = files
+      .map((file) => ({
+        file,
+        score: Math.max(fuzzyScore(file.name, q) * 1.5, fuzzyScore(file.relativePath, q)),
+      }))
+      .filter((r) => r.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 50)
+      .map((r) => r.file);
+  }
+
+  activeIndex = firstSelectableIndex();
+  renderList();
+}
+
+/* --------------------------------------------------------------------------
+   Itens de cada modo
+   -------------------------------------------------------------------------- */
+const info = (label) => ({ label, info: true });
+
+/** Troca o texto do campo (atalhos e ajuda) sem fechar o popup. */
+function setQuery(value) {
+  const input = document.getElementById('cmd-input');
+  if (!input) return;
+  input.value = value;
+  input.focus();
+  input.setSelectionRange(value.length, value.length);
+  updateResults();
+}
+
+function shortcutItems() {
+  return QUICK_ACCESS.map((q) => ({
+    kind: 'shortcut', label: q.label, prefix: q.prefix, hint: q.hint, icon: q.icon, keepOpen: true,
+    run: () => setQuery(q.prefix),
+  }));
+}
+
+function helpItems() {
+  return QUICK_ACCESS.filter((q) => q.mode !== 'help').map((q) => ({
+    kind: 'help', label: q.label, prefix: q.prefix || '…', hint: q.hint, icon: q.icon, keepOpen: true,
+    run: () => setQuery(q.prefix),
+  }));
+}
+
+function textItems(term) {
+  if (!term.trim()) return [info('Digite o texto a buscar nos arquivos.')];
+  return [{
+    kind: 'action', icon: 'search', label: `Buscar “${term}” nos arquivos`, hint: 'Ctrl+Shift+F',
+    run: () => openTextSearch(term),
+  }];
+}
+
+function openTextSearch(term) {
+  switchView('search');
+  const input = document.getElementById('search-text');
+  if (!input) return;
+  input.value = term;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
+async function activeTextEditor() {
+  const editorMod = await import('./editor.js');
+  const editor = editorMod.getActiveEditor();
+  return editor?.getModel() ? editor : null;
+}
+
+function revealIn(editor, lineNumber, column) {
+  editor.setPosition({ lineNumber, column });
+  editor.revealPositionInCenter({ lineNumber, column });
+  editor.focus();
+}
+
+function lineItems(editor, term) {
+  if (!editor) return [info('Abra um arquivo no editor para ir para uma linha.')];
+  const model = editor.getModel();
+  const lineCount = model.getLineCount();
+  const target = parseLineColumn(term);
+  if (!target) {
+    const pos = editor.getPosition();
+    const where = pos ? `Linha atual: ${pos.lineNumber}, coluna ${pos.column}. ` : '';
+    return [info(`${where}Digite um número de linha entre 1 e ${lineCount} (linha:coluna para a coluna).`)];
+  }
+  const pos = clampPosition(target, lineCount, (n) => model.getLineMaxColumn(n));
+  const label = target.column ? `Ir para a linha ${pos.lineNumber}, coluna ${pos.column}` : `Ir para a linha ${pos.lineNumber}`;
+  return [{ kind: 'action', icon: 'hash', label, run: () => revealIn(editor, pos.lineNumber, pos.column) }];
+}
+
+/**
+ * Símbolos do modelo ativo: worker TS (getNavigationTree) para JS/TS, títulos
+ * em Markdown. Outras linguagens (ou falha do worker) → lista vazia.
+ */
+async function documentSymbols(editor) {
+  const model = editor.getModel();
+  const lang = model.getLanguageId();
+  if (lang === 'markdown') {
+    return markdownSymbols(model.getValue()).map((s) => ({ ...s, lineNumber: s.line, column: 1, container: '' }));
+  }
+  if (lang !== 'typescript' && lang !== 'javascript') return [];
+  const ts = window.monaco?.languages?.typescript;
+  const getWorker = lang === 'typescript' ? ts?.getTypeScriptWorker : ts?.getJavaScriptWorker;
+  if (typeof getWorker !== 'function') return [];
+  try {
+    const tree = await Promise.race([
+      (async () => {
+        const worker = await (await getWorker())(model.uri);
+        return worker.getNavigationTree(model.uri.toString());
+      })(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), SYMBOLS_TIMEOUT_MS)),
+    ]);
+    if (model.isDisposed()) return [];
+    return flattenNavigationTree(tree).map((s) => {
+      const p = model.getPositionAt(s.offset);
+      return { ...s, lineNumber: p.lineNumber, column: p.column };
+    }).sort((a, b) => a.lineNumber - b.lineNumber || a.column - b.column);
+  } catch (e) {
+    console.warn('[barra] símbolos indisponíveis:', e?.message || e);
+    return [];
+  }
+}
+
+function symbolItems(editor, symbols, term) {
+  if (!symbols.length) return [info('Sem símbolos neste arquivo.')];
+  const q = term.toLowerCase();
+  const items = symbols
+    .map((s) => ({ s, score: fuzzyScore(s.name, q) }))
+    .filter((r) => r.score >= 0)
+    .sort((a, b) => (q ? b.score - a.score : 0) || a.s.lineNumber - b.s.lineNumber)
+    .map(({ s }) => ({
+      kind: 'symbol', icon: symbolIcon(s.kind), label: s.name,
+      description: [symbolKindLabel(s.kind), s.container].filter(Boolean).join(' · '),
+      hint: `${s.lineNumber}`,
+      run: () => revealIn(editor, s.lineNumber, s.column),
+    }));
+  return items.length ? items : [info('Nenhum símbolo encontrado.')];
+}
+
+function symbolIcon(kind) {
+  if (/^h\d$/.test(kind)) return 'heading';
+  if (kind === 'class' || kind === 'local class') return 'box';
+  if (kind === 'interface' || kind === 'type') return 'braces';
+  if (kind === 'method' || kind === 'function' || kind === 'local function' || kind === 'constructor') return 'square-function';
+  if (kind === 'property' || kind === 'getter' || kind === 'setter') return 'wrench';
+  if (kind === 'enum' || kind === 'enum member') return 'list';
+  return 'variable';
+}
+
+/** Recentes: os abertos pela barra + os editores abertos (aba ativa primeiro). */
+function recentEntries() {
+  const open = [...(State.files?.keys?.() || [])];
+  const paths = [];
+  for (const p of [State.activePath, ...recentFiles, ...open]) {
+    if (typeof p !== 'string' || !p || paths.includes(p)) continue;
+    if (/^untitled:|^agzos-untitled:|^Sem título/i.test(p)) continue;
+    if (!State.files?.has?.(p) && !recentFiles.includes(p)) continue;
+    paths.push(p);
+    if (paths.length >= RECENT_MAX) break;
+  }
+  return paths.map((p, i) => ({
+    name: p.split(/[\\/]/).pop(),
+    path: p,
+    relativePath: relativeToWorkspace(p),
+    ...(i === 0 ? { groupStart: 'abertos recentemente' } : {}),
+  }));
+}
+
+function relativeToWorkspace(p) {
+  const root = State.workspaceRoot;
+  if (root && p.startsWith(root)) return p.slice(root.length).replace(/^[\\/]+/, '') || p;
+  return p;
+}
+
+function noteRecentFile(p) {
+  recentFiles = [p, ...recentFiles.filter((x) => x !== p)].slice(0, RECENT_MAX);
+}
+
+function openFromPalette(p) {
+  noteRecentFile(p);
+  return import('./editor.js').then((m) => m.openFile(p));
+}
+
+function firstSelectableIndex(from = 0) {
+  const i = currentResults.findIndex((it, idx) => idx >= from && !it.info && !it.disabled);
+  return i === -1 ? 0 : i;
+}
+
+function firstFileIndex() {
+  const i = currentResults.findIndex((it) => it.path);
+  return i === -1 ? firstSelectableIndex() : i;
+}
+
+function moveActive(delta) {
+  const n = currentResults.length;
+  if (!n) return;
+  let i = activeIndex;
+  for (let step = 0; step < n; step++) {
+    i = (i + delta + n) % n;
+    if (!currentResults[i].info) break;
+  }
+  activeIndex = i;
+  renderList();
+}
+
+/** Enter/clique num item: abre arquivo, roda comando ou troca de modo. */
+function activate(item) {
+  if (!item || item.info || item.disabled) return;
+  if (item.keepOpen) {
+    item.run();
+    return;
+  }
+  const action = quickOpenEnterAction(item.path ? 'files' : 'commands', item);
+  if (!action) return;
+  hideCommandPalette({ restoreFocus: false });
+  if (action === 'run') runItem(item);
+  else openFromPalette(item.path);
+}
+
+function runItem(item) {
+  try {
+    const out = item.run();
+    if (out && typeof out.catch === 'function') out.catch((e) => toast(`Erro: ${e.message}`, 'error'));
+  } catch (e) {
+    toast(`Erro: ${e.message}`, 'error');
+  }
 }
 
 function openFilesAsEntries() {
@@ -392,9 +682,9 @@ function renderList() {
 
   if (currentResults.length === 0) {
     const li = document.createElement('li');
-    li.textContent = currentMode === 'commands' ? 'Nenhum comando encontrado.' : 'Nenhum arquivo encontrado.';
-    li.style.color = 'var(--fg-mute)';
-    li.style.padding = '12px 18px';
+    li.className = 'cmd-item-info';
+    li.textContent = currentMode === 'files' ? 'Nenhum arquivo encontrado.'
+      : currentMode === 'pick' ? 'Nenhuma opção encontrada.' : 'Nenhum comando encontrado.';
     list.appendChild(li);
     return;
   }
@@ -403,11 +693,20 @@ function renderList() {
 
   currentResults.forEach((item, idx) => {
     const li = document.createElement('li');
-    if (idx === activeIndex) li.classList.add('active');
+    if (idx === activeIndex && !item.info) li.classList.add('active');
 
-    if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled)) {
+    if (item.info) {
+      li.className = 'cmd-item-info';
+      li.textContent = item.label;
+      list.appendChild(li);
+      return;
+    }
+
+    if (item.kind) {
+      renderRichItem(li, item);
+    } else if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled || item.buttons)) {
       renderPickItem(li, item);
-    } else if (currentMode === 'commands' || currentMode === 'pick') {
+    } else if (!item.path) {
       const label = document.createElement('span');
       label.textContent = item.label;
       const hint = document.createElement('span');
@@ -415,11 +714,6 @@ function renderList() {
       hint.textContent = item.hint || '';
       li.appendChild(label);
       li.appendChild(hint);
-
-      li.addEventListener('click', () => {
-        hideCommandPalette();
-        item.run();
-      });
     } else {
       li.classList.add('cmd-item-file');
 
@@ -441,13 +735,11 @@ function renderList() {
       infoWrap.appendChild(nameEl);
       infoWrap.appendChild(pathEl);
       li.appendChild(infoWrap);
-
-      li.addEventListener('click', () => {
-        hideCommandPalette();
-        import('./editor.js').then((m) => m.openFile(item.path));
-      });
+      if (item.groupStart) appendGroup(li, item.groupStart);
     }
+    if (item.groupStart) li.classList.add('cmd-group-start');
 
+    li.addEventListener('click', () => activate(item));
     li.addEventListener('mouseenter', () => {
       activeIndex = idx;
       updateActiveVisual(list, activeIndex);
@@ -461,6 +753,45 @@ function renderList() {
   if (activeEl) {
     activeEl.scrollIntoView({ block: 'nearest' });
   }
+}
+
+function appendGroup(li, text) {
+  const g = document.createElement('span');
+  g.className = 'cmd-group';
+  g.textContent = text;
+  li.appendChild(g);
+}
+
+/** Atalhos, ajuda, símbolos e ações da barra: ícone, prefixo, rótulo, detalhe, atalho. */
+function renderRichItem(li, item) {
+  li.classList.add(`cmd-item-${item.kind}`);
+  if (item.kind === 'help') li.classList.add('cmd-item-shortcut');
+  if (item.icon) {
+    const ic = document.createElement('span');
+    ic.className = 'cmd-item-icon';
+    ic.appendChild(lucideIcon(item.icon, { size: 14, strokeWidth: 1.8 }));
+    li.appendChild(ic);
+  }
+  const label = document.createElement('span');
+  label.className = 'cmd-item-label';
+  label.textContent = item.label;
+  li.appendChild(label);
+  if (item.prefix) {
+    const pre = document.createElement('span');
+    pre.className = 'cmd-prefix';
+    pre.textContent = item.prefix;
+    li.appendChild(pre);
+  }
+  if (item.description) {
+    const desc = document.createElement('span');
+    desc.className = 'cmd-item-desc';
+    desc.textContent = item.description;
+    li.appendChild(desc);
+  }
+  const hint = document.createElement('span');
+  hint.className = 'kbd-hint';
+  hint.textContent = item.hint || '';
+  li.appendChild(hint);
 }
 
 /** Item rico do seletor: ícone, rótulo, descrição, selo e estado desabilitado. */
@@ -491,11 +822,22 @@ function renderPickItem(li, item) {
   tail.className = item.badge ? 'cmd-pick-badge' : 'kbd-hint';
   tail.textContent = item.badge || item.hint || '';
   li.appendChild(tail);
-  li.addEventListener('click', () => {
-    if (item.disabled) return;
-    hideCommandPalette();
-    item.run();
-  });
+  for (const b of Array.isArray(item.buttons) ? item.buttons : []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cmd-pick-btn';
+    btn.dataset.pickButton = b.id || '';
+    btn.title = b.title || '';
+    btn.setAttribute('aria-label', b.title || b.id || '');
+    btn.appendChild(lucideIcon(b.icon || 'circle', { size: 14, strokeWidth: 1.8 }));
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (item.disabled || typeof b.run !== 'function') return;
+      hideCommandPalette();
+      b.run();
+    });
+    li.appendChild(btn);
+  }
 }
 
 function updateActiveVisual(list, idx) {
@@ -669,12 +1011,13 @@ async function importVSCodeDialog() {
 
 export function showShortcutsModal() {
   const shortcuts = [
-    { key: 'Ctrl + P', desc: 'Quick Open: Busca rápida de arquivos' },
+    { key: 'Ctrl + P', desc: 'Barra central: arquivos (> comandos, : linha, @ símbolo, % texto, ? ajuda)' },
     { key: 'Ctrl + Shift + P', desc: 'Command Palette: Todos os comandos e atalhos' },
     { key: 'Ctrl + ,', desc: 'Preferências: Abrir Configurações' },
     { key: 'Ctrl + F', desc: 'Editor: Localizar no arquivo ativo' },
     { key: 'Ctrl + H', desc: 'Editor: Substituir no arquivo ativo' },
-    { key: 'Ctrl + G', desc: 'Editor: Ir para Linha/Coluna' },
+    { key: 'Ctrl + G', desc: 'Barra central: Ir para Linha/Coluna (:)' },
+    { key: 'Ctrl + Shift + O', desc: 'Barra central: Ir para Símbolo no Editor (@)' },
     { key: 'Shift + Alt + F', desc: 'Editor: Formatar documento' },
     { key: 'Alt + Z', desc: 'Editor: Alternar quebra de linha (Word Wrap)' },
     { key: 'Ctrl + N', desc: 'Arquivo: Novo arquivo de texto (sem título)' },

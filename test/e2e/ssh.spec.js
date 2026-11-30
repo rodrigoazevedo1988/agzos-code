@@ -62,23 +62,19 @@ test('SSH: botão remoto, seletor, conectar, adicionar host e abrir config', asy
     expect(await page.evaluate(() => document.querySelector('#statusbar .status-left').firstElementChild.id)).toBe('status-remote-host');
     await expect(btn).not.toHaveClass(/connected/);
 
-    // Seletor: hosts do config + Include, curingas fora; pasta remota habilitada (1.2.0).
+    // Seletor: hosts do config + Include, curingas fora; cada host com botão de terminal (1.2.1).
     await openPicker(page);
     const items = page.locator('#cmd-list li');
     const ids = await items.evaluateAll((els) => els.map((e) => e.dataset.pickId));
-    expect(ids).toEqual(['host:extra', 'host:prod', 'connect', 'add', 'config', 'folder']);
+    expect(ids).toEqual(['host:extra', 'host:prod', 'connect', 'add', 'config']);
     await expect(page.locator('li[data-pick-id="host:prod"]')).toContainText(`deploy@127.0.0.1:${port}`);
-    const folder = page.locator('li[data-pick-id="folder"]');
-    await expect(folder).not.toHaveClass(/disabled/);
-    await expect(folder).not.toContainText('Em breve');
-    // Abre o seletor de host da pasta remota (o fluxo completo está em remote.spec.js).
-    await folder.click();
-    await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', 'Escolha o host da pasta remota');
-    await expect(page.locator('li[data-pick-id="remote-host:prod"]')).toBeVisible();
+    await expect(page.locator('li[data-pick-id="host:prod"] [data-pick-button="terminal"]')).toHaveAttribute('title', /Abrir terminal SSH/);
     await page.keyboard.press('Escape');
 
+    // Terminal SSH virou ação secundária: modo terminal (paleta "SSH: Abrir Terminal SSH…" / perfil "SSH…").
     // Conectar a um host…: valida e abre terminal SSH com args em array.
-    await openPicker(page);
+    await page.evaluate(async () => (await import('./scripts/ssh.js')).openRemotePicker({ mode: 'terminal' }));
+    await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', 'Abrir terminal SSH em…');
     await page.click('li[data-pick-id="connect"]');
     const dlg = page.locator('#ssh-connect-dialog');
     await expect(dlg).toBeVisible();
@@ -96,16 +92,24 @@ test('SSH: botão remoto, seletor, conectar, adicionar host e abrir config', asy
     await expect(btn).toContainText('SSH: 127.0.0.1');
     await expect.poll(() => sockets.size, { timeout: 10000 }).toBeGreaterThan(0);
 
-    // Escolher um host do config.
+    // Botão "Abrir terminal SSH" do host no seletor `><` (comportamento antigo).
     await openPicker(page);
-    await page.click('li[data-pick-id="host:prod"]');
+    await page.locator('li[data-pick-id="host:prod"] [data-pick-button="terminal"]').click();
     await expect.poll(async () => (await list(page)).find((s) => s.active)?.title).toBe('SSH: prod');
     await expect.poll(async () => (await lastSpawn(app))?.args).toEqual(['prod']);
     const prod = (await list(page)).find((s) => s.title === 'SSH: prod');
     expect(prod.ssh).toEqual({ alias: 'prod' });
 
-    // Adicionar novo host: grava no fim do config (resto intacto) e conecta.
+    // Ctrl+Enter no host marcado também abre o terminal.
+    const before = (await list(page)).length;
     await openPicker(page);
+    await page.locator('#cmd-input').fill('extra');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(async () => (await list(page)).length).toBe(before + 1);
+    await expect.poll(async () => (await lastSpawn(app))?.args).toEqual(['extra']);
+
+    // Adicionar novo host (modo terminal): grava no fim do config (resto intacto) e conecta.
+    await page.evaluate(async () => (await import('./scripts/ssh.js')).openRemotePicker({ mode: 'terminal' }));
     await page.click('li[data-pick-id="add"]');
     const add = page.locator('#ssh-add-host-dialog');
     await expect(add).toBeVisible();
@@ -135,7 +139,7 @@ test('SSH: botão remoto, seletor, conectar, adicionar host e abrir config', asy
     await page.keyboard.press('Control+Shift+P');
     await page.locator('#cmd-input').fill('> SSH:');
     const labels = await page.locator('#cmd-list li').allInnerTexts();
-    for (const l of ['SSH: Conectar ao Host…', 'SSH: Adicionar Novo Host…', 'SSH: Abrir Configuração SSH']) {
+    for (const l of ['SSH: Conectar ao Host…', 'SSH: Abrir Terminal SSH…', 'SSH: Adicionar Novo Host…', 'SSH: Abrir Configuração SSH']) {
       expect(labels.some((t) => t.includes(l))).toBe(true);
     }
     await page.keyboard.press('Escape');
@@ -148,7 +152,7 @@ test('SSH: botão remoto, seletor, conectar, adicionar host e abrir config', asy
   }
 });
 
-test('SSH: perfil "SSH…" no menu de perfis do terminal abre o seletor', async () => {
+test('SSH: perfil "SSH…" no menu de perfis do terminal abre o seletor em modo terminal', async () => {
   test.setTimeout(60000);
   const { home } = fixtureHome(1);
   const { app, page, errors } = await launchApp({
@@ -166,8 +170,13 @@ test('SSH: perfil "SSH…" no menu de perfis do terminal abre o seletor', async 
     await page.click('#btn-term-profiles');
     await page.click('#term-profiles-menu [data-profile-id="ssh"]');
     await expect(page.locator('#cmd-overlay')).toBeVisible();
+    await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', 'Abrir terminal SSH em…');
     await expect(page.locator('li[data-pick-id="host:prod"]')).toBeVisible();
     expect((await list(page)).length).toBe(1); // não criou sessão
+    // Escolher o host abre terminal (não o navegador de pastas).
+    await page.click('li[data-pick-id="host:prod"]');
+    await expect.poll(async () => (await list(page)).find((s) => s.active)?.title).toBe('SSH: prod');
+    await expect(page.locator('#remote-browser')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await app.close();

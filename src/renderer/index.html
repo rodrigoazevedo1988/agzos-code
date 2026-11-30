@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="styles/timeline.css" />
   <link rel="stylesheet" href="styles/editor-mods.css" />
   <link rel="stylesheet" href="styles/remote.css" />
+  <link rel="stylesheet" href="styles/command-center.css" />
   <link rel="stylesheet" href="styles/icon-themes.css" />
 </head>
 
@@ -34,7 +35,13 @@
       <span class="topbar-section" id="topbar-workspace">— Sem pasta aberta</span>
     </div>
     <div class="topbar-center">
-      <input type="text" id="search" placeholder="Buscar arquivos (Ctrl+P)…" spellcheck="false" autocomplete="off" />
+      <!-- Command Center: abre o Quick Open unificado (arquivos, >, :, @, %, ?) — command-center.js -->
+      <button type="button" id="command-center" class="command-center" title="Buscar arquivos, comandos e símbolos (Ctrl+P)"
+        aria-label="Buscar arquivos, comandos e símbolos" aria-haspopup="listbox">
+        <span class="cc-icon icon-host"></span>
+        <span class="cc-label"><span class="cc-name">Agzos Code</span><span class="cc-hint"> — Buscar arquivos, comandos…</span></span>
+        <kbd class="cc-kbd">Ctrl+P</kbd>
+      </button>
     </div>
     <div class="topbar-right">
       <button class="topbar-btn icon-host" id="btn-toggle-sidebar" title="Alternar Sidebar (Ctrl+B)"></button>

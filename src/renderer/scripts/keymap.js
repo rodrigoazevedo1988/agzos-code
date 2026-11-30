@@ -77,6 +77,7 @@ export function matchShortcut(e, { isMac = false } = {}) {
       if (k === 'b') return 'task.build';
       if (k === 'i') return 'window.devtools';
       if (k === 'p') return 'palette.commands';
+      if (k === 'o') return 'palette.symbols';
       if (k === 'e') return 'view.explorer';
       if (k === 'f') return 'view.search';
       if (k === 'g') return 'view.git';

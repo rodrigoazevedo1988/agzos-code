@@ -1,0 +1,126 @@
+/* -------------------------------------------------------------------------
+   Command Center — barra central do topbar (1.2.1)
+   Centro geométrico da janela; command-center.js mede menus/botões e grava
+   --cc-width no #topbar para a barra nunca cobrir nenhum dos dois.
+   Só usa as variáveis de cor do tema (nada de cor fixa aqui).
+   ------------------------------------------------------------------------- */
+#topbar { position: relative; --cc-width: clamp(240px, 40vw, 640px); }
+
+#topbar > .topbar-center {
+  position: absolute;
+  top: 0; bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--cc-width);
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  -webkit-app-region: no-drag;
+}
+
+/* Esquerda nunca passa por baixo da barra; o nome da pasta corta com reticências */
+#topbar > .topbar-left {
+  flex: 0 1 auto;
+  max-width: calc(50% - var(--cc-width) / 2 - 12px);
+  overflow: hidden;
+}
+#topbar > .topbar-left > * { flex-shrink: 0; }
+#topbar > .topbar-left > .topbar-section {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#topbar > .topbar-right { margin-left: auto; flex-shrink: 0; }
+
+.command-center {
+  width: 100%;
+  height: 24px;
+  min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 8px;
+  background: var(--bg-soft2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg-mute);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+.command-center:hover { border-color: var(--line-2); color: var(--fg-dim); }
+.command-center:focus-visible,
+.command-center.cc-open { border-color: var(--accent); }
+
+.command-center .cc-icon { flex: none; display: inline-flex; }
+.command-center .cc-icon .icon { width: 14px; height: 14px; }
+.command-center .cc-label {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command-center .cc-name { color: var(--fg-dim); }
+.command-center .cc-kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  opacity: 0.8;
+}
+/* Barra estreita (janela mínima): fica o ícone e o texto; o atalho sai */
+.command-center.cc-narrow .cc-kbd { display: none; }
+
+/* Menus mais compactos quando a janela aperta, para caber a barra centralizada */
+@media (max-width: 1180px) {
+  .menubar .mb-title { padding: 6px 4px; font-size: 12px; }
+}
+
+/* -------------------------------------------------------------------------
+   Popup ancorado abaixo da barra (mesmo #cmd-overlay da paleta)
+   ------------------------------------------------------------------------- */
+#cmd-overlay.cc-anchored {
+  background: transparent;
+  backdrop-filter: none;
+  display: block;
+}
+#cmd-overlay.cc-anchored .cmd-palette {
+  position: absolute;
+  margin: 0;
+  max-width: none;
+}
+#cmd-overlay.cc-anchored #cmd-input { padding: 9px 10px; font-size: 13px; }
+#cmd-overlay.cc-anchored #cmd-list li { padding: 6px 12px; }
+
+#cmd-list li.cmd-item-shortcut,
+#cmd-list li.cmd-item-symbol,
+#cmd-list li.cmd-item-action {
+  justify-content: flex-start;
+  align-items: center;
+}
+#cmd-list .cmd-item-icon { flex: none; display: inline-flex; opacity: 0.85; }
+#cmd-list .cmd-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cmd-list .cmd-item-desc { font-size: 11px; opacity: 0.65; white-space: nowrap; }
+#cmd-list li > .kbd-hint:last-child,
+#cmd-list li > .cmd-group:last-child { margin-left: auto; }
+#cmd-list .cmd-prefix {
+  flex: none;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  text-align: center;
+}
+#cmd-list li.active .cmd-prefix { border-color: currentColor; }
+#cmd-list .cmd-group { font-size: 11px; opacity: 0.6; white-space: nowrap; }
+#cmd-list li.cmd-group-start { border-top: 1px solid var(--line); }
+#cmd-list li.cmd-item-info {
+  color: var(--fg-mute);
+  cursor: default;
+}
+#cmd-list li.cmd-item-info:hover { background: transparent; color: var(--fg-mute); }
