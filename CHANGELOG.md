@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 — 2026-11-30
+
+### Correções
+
+- macOS: o terminal integrado abria em "modo simples" (sem TTY), e programas como `claude`, `opencode` e `vim` não rodavam ("Input must be provided either through stdin…"). O `spawn-helper` do node-pty saía sem permissão de execução no pacote. O build agora corrige a permissão antes da assinatura, e o terminal volta a ser um PTY de verdade.
+
 ## 1.2.2 — 2026-11-30
 
 ### Correções
