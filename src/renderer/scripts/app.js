@@ -189,6 +189,7 @@ async function boot() {
     else if (channel === 'menu:toggle-sidebar') document.body.classList.toggle('sidebar-hidden');
     else if (channel === 'menu:check-updates') window.agzos.update.check();
     else if (channel === 'menu:open-settings') openSettingsModal();
+    else if (channel === 'menu:about') import('./about-modal.js').then((m) => m.showAbout());
   });
 
   window.agzos.update.onNotice(async (notice) => {

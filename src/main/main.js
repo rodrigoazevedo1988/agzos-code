@@ -163,7 +163,9 @@ function buildAppMenu() {
     ...(isMac ? [{
       label: APP_NAME,
       submenu: [
-        { role: 'about' }, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+        // "Sobre" abre o modal do renderer (no tema escolhido), não o painel nativo.
+        { label: `Sobre o ${APP_NAME}`, click: () => sendToTarget('menu:about') },
+        { type: 'separator' }, { role: 'services' }, { type: 'separator' },
         { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
         quitItem,
       ],
@@ -243,15 +245,7 @@ function buildAppMenu() {
         { type: 'separator' },
         {
           label: 'Sobre o Agzos Code',
-          click: () => {
-            dialog.showMessageBox(targetWindow(), {
-              type: 'info',
-              title: 'Sobre',
-              message: `${APP_NAME}`,
-              detail: `Versão ${app.getVersion()}\nElectron ${process.versions.electron}\nNode ${process.versions.node}\n\nEditor próprio construído com Electron + Monaco.\n\n© 2026 Agzos`,
-              buttons: ['OK'],
-            });
-          },
+          click: () => sendToTarget('menu:about'),
         },
       ],
     },
