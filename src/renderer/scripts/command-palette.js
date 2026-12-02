@@ -17,6 +17,7 @@ import {
   parseQuery, parseLineColumn, clampPosition, markdownSymbols, flattenNavigationTree, symbolKindLabel, QUICK_ACCESS,
 } from './command-center-utils.js';
 import { positionPalette } from './command-center.js';
+import { mergeFolderFiles, foldersKey, workspaceRelative } from './workspace-utils.js';
 
 const State = window.AgzosState;
 
@@ -599,6 +600,7 @@ function recentEntries() {
 }
 
 function relativeToWorkspace(p) {
+  if (State.workspaceFolders?.length > 1) return workspaceRelative(State.workspaceFolders, p) || p;
   const root = State.workspaceRoot;
   if (root && p.startsWith(root)) return p.slice(root.length).replace(/^[\\/]+/, '') || p;
   return p;
@@ -672,7 +674,9 @@ function openFilesAsEntries() {
  * 30s; varreduras simultâneas compartilham a mesma promise (sem corrida).
  */
 function ensureWorkspaceFilesLoaded() {
-  const root = State.workspaceRoot;
+  // Workspace com várias pastas: a chave do cache inclui todas as raízes.
+  const multi = State.workspaceFolders?.length > 1;
+  const root = multi ? foldersKey(State.workspaceFolders) : State.workspaceRoot;
   if (!root || !window.agzos.fs?.findFiles) return Promise.resolve(openFilesAsEntries());
 
   const fresh = cachedFiles && root === lastWorkspaceRoot && Date.now() - cachedAt < QUICK_OPEN_TTL_MS;
@@ -683,14 +687,14 @@ function ensureWorkspaceFilesLoaded() {
   const promise = (async () => {
     let files;
     try {
-      files = await window.agzos.fs.findFiles(root, 1500);
+      files = multi ? await findFilesInFolders(State.workspaceFolders, 1500) : await window.agzos.fs.findFiles(root, 1500);
     } catch (err) {
       console.error('Falha ao varrer arquivos para Quick Open:', err);
       files = [];
     }
     if (!Array.isArray(files)) files = [];
     // Só grava no cache se ninguém invalidou nem trocou de raiz durante a varredura
-    if (gen === cacheGen && State.workspaceRoot === root) {
+    if (gen === cacheGen && (multi ? foldersKey(State.workspaceFolders) : State.workspaceRoot) === root) {
       cachedFiles = files;
       cachedAt = Date.now();
       lastWorkspaceRoot = root;
@@ -702,6 +706,18 @@ function ensureWorkspaceFilesLoaded() {
     if (inflightScan?.promise === promise) inflightScan = null;
   });
   return promise;
+}
+
+/** Quick Open em workspace com várias pastas: varre cada uma e junta (nome da pasta na frente). */
+async function findFilesInFolders(folders, max) {
+  const per = Math.max(200, Math.ceil(max / folders.length));
+  const perFolder = await Promise.all(folders.map(async (folder) => {
+    try { return { folder, files: await window.agzos.fs.findFiles(folder.path, per) }; } catch (err) {
+      console.warn('[quick open] pasta do workspace', folder.path, err);
+      return { folder, files: [] };
+    }
+  }));
+  return mergeFolderFiles(perFolder, max);
 }
 
 export function invalidateQuickOpenCache() {

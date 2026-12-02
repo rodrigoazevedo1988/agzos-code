@@ -21,6 +21,7 @@ import {
 } from './terminal.js';
 import { setupAiDock } from './ai-dock.js';
 import { openWorkspace, refreshTree, collapseAllFolders } from './file-tree.js';
+import { setupWorkspaces, restoreSession } from './workspaces.js';
 import { setupGitPanel } from './git-panel.js';
 import { setupModulesHub } from './modules-hub.js';
 import { setupBroom } from './broom.js';
@@ -96,6 +97,7 @@ async function boot() {
   // 7) Setup command palette + comandos da barra de menus
   setupCommandPalette();
   setupMenuActions();
+  setupWorkspaces(); // Workspaces com várias pastas (comandos + menu de contexto da raiz)
   // Barra de menus in-app: Windows/Linux. macOS usa o menu nativo do sistema.
   try {
     setupMenubar({ visible: info.platform !== 'darwin' });
@@ -248,6 +250,9 @@ async function boot() {
   } else if (!State.settings.onboardingCompleted && !State.settings.onboardingSkipped) {
     setTimeout(() => startOnboarding(), 400);
   }
+
+  // Reabre as pastas que esta janela tinha na sessão anterior (workspace-session.json no main).
+  restoreSession().catch((e) => console.warn('[Workspaces] restaurar sessão:', e));
 
   console.log(`[Agzos Code] v${info.version} • Electron ${info.electron} • ${info.platform}/${info.arch}`);
   updateStatusAI();
