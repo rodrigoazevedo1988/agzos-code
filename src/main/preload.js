@@ -319,6 +319,7 @@ contextBridge.exposeInMainWorld('agzos', {
     accountForCwd: (cwd) => ipcRenderer.invoke('github:accountForCwd', cwd),
     assign: (cwd, accountId) => ipcRenderer.invoke('github:assign', cwd, accountId),
     orgs: (accountId) => ipcRenderer.invoke('github:orgs', accountId),
+    repos: (accountId, options) => ipcRenderer.invoke('github:repos', accountId, options),
     publish: (cwd, options) => ipcRenderer.invoke('github:publish', cwd, options),
     prDefaults: (cwd) => ipcRenderer.invoke('github:prDefaults', cwd),
     createPr: (cwd, options) => ipcRenderer.invoke('github:createPr', cwd, options),
