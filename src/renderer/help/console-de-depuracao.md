@@ -1,7 +1,7 @@
 ---
 title: Console de Depuração
 category: Executar e Depurar
-order: 2
+order: 51
 ---
 
 # Console de Depuração

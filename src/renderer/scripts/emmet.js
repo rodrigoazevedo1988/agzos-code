@@ -42,6 +42,7 @@ const tabEnabled = () => State.settings?.editor?.emmetTabExpand !== false;
 /** Caminho do arquivo do modelo (o editor ativo usa modelos sem URI de arquivo). */
 function pathForModel(model) {
   if (!model) return '';
+  if (model.__agzosPath) return model.__agzosPath;
   const active = getActiveEditor?.();
   if (active && active.getModel?.() === model && State.activePath) return State.activePath;
   if (model.uri?.scheme === 'file') return model.uri.fsPath || model.uri.path;

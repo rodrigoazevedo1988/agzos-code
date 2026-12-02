@@ -1,6 +1,6 @@
 {
   "name": "agzos-code",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Agzos Code — editor de código baseado em Electron com Monaco, feito para o time Agzos.",
   "main": "src/main/main.js",
   "author": {
@@ -76,6 +76,7 @@
     "files": [
       "src/**/*",
       "package.json",
+      "CHANGELOG.md",
       "!dist/**",
       "!spikes/**",
       "!node_modules/{xlsx,docx-preview,jszip}/**",
@@ -118,6 +119,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "CHANGELOG.md",
         "!node_modules/node-pty/build/**",
         "!node_modules/node-pty/prebuilds/darwin-*/**"
       ]
@@ -141,6 +143,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "CHANGELOG.md",
         "!node_modules/node-pty/prebuilds/**"
       ]
     },
@@ -164,6 +167,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "CHANGELOG.md",
         "!node_modules/node-pty/build/**",
         "!node_modules/node-pty/prebuilds/win32-*/**"
       ],
