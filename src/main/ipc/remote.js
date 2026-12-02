@@ -121,6 +121,7 @@ function register(ipcMain, { manager, home = () => os.homedir(), createWindow = 
   // Navegador de pastas remotas: só pastas, só com conexão desta janela.
   // dir: caminho absoluto, "~" ou "~/…" (home do usuário = sftp.realpath('.')).
   // Erros do SFTP viram códigos legíveis (NO_SUCH_FILE, PERMISSION_DENIED).
+  const browseHome = new WeakMap(); // sessão SFTP → Promise<home>
   ipcMain.handle('remote:browse', async (evt, authority, dir) => {
     try {
       if (typeof authority !== 'string' || !manager.get(evt.sender.id, authority)) {
@@ -128,15 +129,21 @@ function register(ipcMain, { manager, home = () => os.homedir(), createWindow = 
       }
       const sftp = await manager.sftp(evt.sender.id, authority);
       const realpath = (p) => new Promise((resolve, reject) => sftp.realpath(p, (err, r) => (err ? reject(err) : resolve(r))));
-      const home = await realpath('.');
+      // Home da sessão SFTP não muda: uma ida a menos por navegação.
+      let homeP = browseHome.get(sftp);
+      if (!homeP) { homeP = realpath('.'); browseHome.set(sftp, homeP); homeP.catch(() => browseHome.delete(sftp)); }
+      const home = await homeP;
       let target = typeof dir === 'string' && dir ? dir : '~';
       if (target === '~' || target === '.') target = home;
       else if (target.startsWith('~/')) target = path.posix.join(home, target.slice(2));
       const parsed = parseRemoteUri(toRemoteUri(authority, target));
       if (!parsed) throw new Error('Caminho remoto inválido.');
       target = parsed.path;
-      const real = await realpath(target);
-      const list = await new Promise((resolve, reject) => sftp.readdir(real, (err, l) => (err ? reject(err) : resolve(l))));
+      // realpath e readdir em paralelo (a listagem do caminho pedido é a mesma do real).
+      const [real, list] = await Promise.all([
+        realpath(target),
+        new Promise((resolve, reject) => sftp.readdir(target, (err, l) => (err ? reject(err) : resolve(l)))),
+      ]);
       const dirs = list
         .filter((e) => e.attrs && typeof e.attrs.isDirectory === 'function' && e.attrs.isDirectory())
         .filter((e) => !e.filename.startsWith('.'))

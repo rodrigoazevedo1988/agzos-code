@@ -184,20 +184,37 @@ export function highlightActiveFile(filePath) {
   if (el) el.classList.add('selected', 'active-file');
 }
 
-async function loadChildren(node) {
+/**
+ * Lê a pasta (um readDir) e monta node.children, sem descer. Em pasta remota,
+ * subpastas já lidas (pré-carga) mantêm os filhos: abrir de novo é instantâneo.
+ */
+async function fetchChildren(node) {
   const items = await window.agzos.fs.readDir(node.path);
+  const prev = isRemotePath(node.path) && node.children
+    ? new Map(node.children.map((c) => [c.path, c]))
+    : null;
   node.children = items
-    .map((it) => ({
-      name: it.name,
-      path: it.path,
-      isDirectory: it.isDirectory,
-      children: null,
-      expanded: it.isDirectory && State.expandedDirs.has(it.path),
-    }))
+    .map((it) => {
+      const old = prev?.get(it.path);
+      const keep = old && old.isDirectory && it.isDirectory;
+      return {
+        name: it.name,
+        path: it.path,
+        isDirectory: it.isDirectory,
+        children: keep ? old.children : null,
+        ...(keep && old.loadedAt ? { loadedAt: old.loadedAt } : {}),
+        expanded: it.isDirectory && State.expandedDirs.has(it.path),
+      };
+    })
     .sort((a, b) => {
       if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
+  node.loadedAt = Date.now();
+}
+
+async function loadChildren(node) {
+  await fetchChildren(node);
   await Promise.all(node.children.filter((child) => child.expanded).map(async (child) => {
     try {
       await loadChildren(child);
@@ -218,6 +235,14 @@ async function toggleDir(node) {
     return;
   }
   const root = treeRoot;
+  // Pasta remota já pré-carregada: mostra na hora e confere no host em segundo plano.
+  if (isRemotePath(node.path) && node.children && node.loadedAt) {
+    node.expanded = true;
+    State.expandedDirs.add(node.path);
+    try { render(); } catch (err) { console.error('[explorer] render', err); }
+    revalidateRemote(node, root);
+    return;
+  }
   // Sempre relê o disco ao abrir: arquivos podem ter chegado depois da última leitura.
   {
     node.loading = true;
@@ -235,6 +260,8 @@ async function toggleDir(node) {
   if (treeRoot !== root) return;
   node.expanded = true;
   State.expandedDirs.add(node.path);
+  // Pré-carga das subpastas (remoto) depois de desenhar: não disputa com a pasta aberta.
+  setTimeout(() => prefetchRemote(node, root), 0);
   try {
     render();
   } catch (err) {
@@ -248,6 +275,140 @@ async function toggleDir(node) {
 }
 
 const LOAD_TIMEOUT_MS = 15000;
+
+/* --------------------------------------------------------------------------
+   Pasta remota (SSH): pré-carga de 1 nível e revalidação em segundo plano
+   -------------------------------------------------------------------------- */
+const REMOTE_PREFETCH_MAX = 24; // subpastas pré-carregadas por expansão
+const REMOTE_PARALLEL = 4; // pré-carga: leituras simultâneas na mesma sessão SFTP
+const EXPAND_PARALLEL = { remote: 6, local: 12 }; // Expandir tudo
+
+/** Roda fn(item) com no máximo `limit` ao mesmo tempo; stop() → true interrompe. */
+async function runLimited(items, limit, fn, stop = () => false) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && !stop()) {
+      const item = items[next++];
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+}
+
+const sameListing = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length
+  && a.every((x, i) => x.path === b[i].path && x.isDirectory === b[i].isDirectory);
+
+/** Relê a pasta remota (mostrada do cache) e redesenha só se mudou. */
+async function revalidateRemote(node, root) {
+  const before = node.children;
+  try {
+    await fetchChildren(node);
+  } catch (err) {
+    console.warn('[explorer] revalidar', node.path, err);
+    return;
+  }
+  if (treeRoot !== root) return;
+  if (!sameListing(before, node.children)) {
+    invalidateQuickOpenCache();
+    try { render(); } catch (err) { console.error('[explorer] render', err); }
+  }
+  prefetchRemote(node, root);
+}
+
+/** Pré-carrega as subpastas (1 nível) de uma pasta remota aberta. */
+function prefetchRemote(node, root) {
+  if (!isRemotePath(node.path) || !node.children) return;
+  const dirs = node.children
+    .filter((c) => c.isDirectory && !c.children && !HEAVY_DIRS.has(c.name.toLowerCase()))
+    .slice(0, REMOTE_PREFETCH_MAX);
+  if (!dirs.length) return;
+  runLimited(dirs, REMOTE_PARALLEL, async (child) => {
+    if (child.children || child.loading) return;
+    try { await fetchChildren(child); } catch { /* sem acesso: lê de novo ao abrir */ }
+  }, () => treeRoot !== root).catch(() => {});
+}
+
+/* --------------------------------------------------------------------------
+   Expandir todas as pastas
+   -------------------------------------------------------------------------- */
+// Pastas pesadas: aparecem, mas "Expandir tudo" não desce nelas.
+const HEAVY_DIRS = new Set([
+  'node_modules', '.git', '.svn', '.hg', 'bower_components', 'vendor', '__pycache__',
+  '.venv', 'venv', '.next', '.nuxt', '.cache', '.turbo', '.gradle', '.idea', 'target',
+]);
+export const EXPAND_ALL_LIMITS = { maxDepth: 12, maxFolders: 1500, maxEntries: 30000 };
+let expandAllRun = null;
+
+/**
+ * Expande pastas e subpastas a partir da raiz, sem descer em pastas pesadas
+ * (node_modules, .git…) nem nas ocultas por files.exclude (o main já filtra).
+ * Para nos limites (profundidade, nº de pastas, nº de entradas) e avisa.
+ * Leituras em paralelo limitado (remoto: 6 por vez na mesma sessão SFTP).
+ * → { folders, entries, limited, errors }
+ */
+export async function expandAllFolders(limits = {}) {
+  if (expandAllRun) return expandAllRun;
+  const { maxDepth, maxFolders, maxEntries } = { ...EXPAND_ALL_LIMITS, ...limits };
+  const root = treeRoot;
+  if (!root) return { folders: 0, entries: 0, limited: false, errors: 0 };
+  const remote = isRemotePath(root.path);
+  const btn = document.getElementById('btn-expand-folders');
+  const run = (async () => {
+    btn?.setAttribute('aria-busy', 'true');
+    const stats = { folders: 0, entries: 0, limited: false, errors: 0 };
+    let level = [root];
+    let lastPaint = Date.now();
+    const stop = () => treeRoot !== root || stats.limited;
+    for (let depth = 0; level.length && !stop(); depth++) {
+      const next = [];
+      await runLimited(level, remote ? EXPAND_PARALLEL.remote : EXPAND_PARALLEL.local, async (node) => {
+        if (stats.folders >= maxFolders || stats.entries >= maxEntries) { stats.limited = true; return; }
+        stats.folders++;
+        if (!node.children || remote) {
+          try {
+            // Remoto: relê (pode ter vindo da pré-carga); local: só o que ainda não foi lido.
+            await withTimeout(fetchChildren(node), LOAD_TIMEOUT_MS, 'a pasta demorou para responder');
+          } catch (err) {
+            stats.errors++;
+            console.warn('[explorer] expandir', node.path, err);
+            return;
+          }
+        }
+        node.expanded = true;
+        State.expandedDirs.add(node.path);
+        stats.entries += node.children.length;
+        if (depth + 1 >= maxDepth) {
+          if (node.children.some((c) => c.isDirectory && !HEAVY_DIRS.has(c.name.toLowerCase()))) stats.limited = true;
+          return;
+        }
+        for (const c of node.children) {
+          if (c.isDirectory && !HEAVY_DIRS.has(c.name.toLowerCase())) next.push(c);
+        }
+      }, stop);
+      if (treeRoot !== root) return stats;
+      // Redesenhar a árvore inteira custa; mostra o progresso no máximo a cada 1,5 s.
+      if (Date.now() - lastPaint > 1500) {
+        lastPaint = Date.now();
+        try { render(); } catch (err) { console.error('[explorer] render', err); }
+      }
+      level = next;
+    }
+    if (treeRoot !== root) return stats;
+    try { render(); } catch (err) { console.error('[explorer] render', err); }
+    if (stats.limited) {
+      toast(`Expansão interrompida no limite de segurança (${maxFolders} pastas, ${maxDepth} níveis ou ${maxEntries} itens). Expanda o restante pasta a pasta.`, 'info', 7000);
+    }
+    if (stats.errors) toast(`${stats.errors} pasta(s) não puderam ser lidas e ficaram recolhidas.`, 'error', 6000);
+    return stats;
+  })();
+  expandAllRun = run;
+  try {
+    return await run;
+  } finally {
+    expandAllRun = null;
+    btn?.removeAttribute('aria-busy');
+  }
+}
 
 function normDir(p) {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();

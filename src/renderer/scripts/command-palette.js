@@ -73,6 +73,8 @@ const COMMANDS = [
   // Visualização & Painéis
   { id: 'view.toggleSidebar',   label: 'Exibir: Alternar Barra Lateral (Sidebar)',      hint: 'Ctrl+B',         run: () => document.body.classList.toggle('sidebar-hidden') },
   { id: 'view.focusExplorer',   label: 'Exibir: Focar no Explorer de Arquivos',         hint: 'Ctrl+Shift+E',   run: () => switchView('explorer') },
+  { id: 'explorer.expandAll',   label: 'Explorer: Expandir Todas as Pastas',            hint: '',               run: () => import('./file-tree.js').then((m) => m.expandAllFolders()) },
+  { id: 'explorer.collapseAll', label: 'Explorer: Recolher Todas as Pastas',            hint: '',               run: () => import('./file-tree.js').then((m) => m.collapseAllFolders()) },
   { id: 'view.focusSearch',     label: 'Exibir: Focar na Busca no Projeto',             hint: 'Ctrl+Shift+F',   run: () => switchView('search') },
   { id: 'view.focusGit',        label: 'Exibir: Focar no Controle de Versão (Git)',     hint: 'Ctrl+Shift+G',   run: () => switchView('git') },
   { id: 'view.focusModules',    label: 'Exibir: Abrir Módulos Agzos',                   hint: 'Ctrl+Shift+X',   run: () => switchView('modules') },
