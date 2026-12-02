@@ -15,6 +15,7 @@ import { setupMenubar } from './menubar.js';
 import { setupAI, sendToChat } from './ai-chat.js';
 import { captureAITarget, setAITarget } from './ai-apply.js';
 import { setupSearch } from './search.js';
+import { setupEmmet } from './emmet.js';
 import {
   initTerminal, setupTerminalPanel, toggleTerminal, selectBottomTab, setBottomPanelVisible, getActiveBottomTab,
   createTerminal, splitTerminal, focusNextTerminal,
@@ -112,6 +113,11 @@ async function boot() {
     console.error('[Agzos IA] setupAI falhou:', e);
   }
   setupSearch();
+  try {
+    setupEmmet();
+  } catch (e) {
+    console.error('[Emmet] setupEmmet falhou:', e);
+  }
   try {
     setupGitPanel({ switchSidebarView });
   } catch (e) {
@@ -547,6 +553,7 @@ function bindShortcuts() {
       case 'window.devtools':
       case 'app.quit':
       case 'window.fullscreen':
+      case 'search.replaceInFiles':
         // macOS: o menu nativo já tem esses aceleradores (não abrir 2 janelas)
         if (isMacPlatform() && NATIVE_MENU_ON_MAC.has(action)) break;
         e.preventDefault(); e.stopPropagation();

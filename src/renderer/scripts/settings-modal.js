@@ -53,6 +53,7 @@ const DEFAULTS = {
     formatOnSave: false,
     autoSave: 'off',
     autoSaveDelay: 1000,
+    emmetTabExpand: true,
   },
   workbench: {
     sidebarPosition: 'left',
@@ -416,6 +417,14 @@ const SETTINGS_DEF = [
     min: 200,
     max: 10000,
     apply: () => {},
+  },
+  {
+    key: 'editor.emmetTabExpand',
+    title: 'Emmet: Expandir com Tab',
+    desc: 'Em HTML, JSX/TSX, Vue, Svelte e CSS/SCSS/Less, o Tab expande a abreviação Emmet antes do cursor (ex.: ul>li*3). Sem abreviação válida, o Tab funciona normalmente.',
+    categories: ['editor'],
+    type: 'boolean',
+    apply: () => import('./emmet.js').then((m) => m.refreshEmmet()).catch(() => {}),
   },
 
   // Terminal
