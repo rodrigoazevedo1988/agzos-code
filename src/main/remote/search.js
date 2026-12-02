@@ -77,6 +77,31 @@ function parseSearchOutput(stdout, max = SEARCH_LIMIT) {
   return hits;
 }
 
+/**
+ * Arquivos candidatos para Localizar/Substituir nos Arquivos (só os caminhos, um por linha).
+ * O casamento exato (palavra inteira, grupos) é refeito no main com o mesmo núcleo da busca
+ * local; aqui basta um superconjunto. Regex: tenta PCRE2 (`rg -P`/`grep -P`, aceita lookaround)
+ * e cai para a sintaxe padrão. opts: { ignoreCase, regex, globs: ['*.js', '!vendor'] }
+ */
+function buildCandidatesScript(rootPath, query, max = CANDIDATE_LIMIT, { ignoreCase = false, regex = false, globs = [] } = {}) {
+  const n = Math.max(1, Math.min(Number(max) || CANDIDATE_LIMIT, CANDIDATE_LIMIT));
+  const rgGlobs = EXCLUDED_DIRS.map((d) => `-g ${shQuote(`!${d}/`)}`)
+    .concat((Array.isArray(globs) ? globs : []).filter((g) => typeof g === 'string' && g.trim()).map((g) => `-g ${shQuote(g.trim())}`))
+    .join(' ');
+  const excl = EXCLUDED_DIRS.map((d) => `--exclude-dir=${shQuote(d)}`).join(' ');
+  const q = shQuote(query);
+  const i = ignoreCase ? ' -i' : '';
+  const rg = (mode) => `rg -l${mode}${i} --max-filesize 5M ${rgGlobs} -e ${q} . 2>/dev/null`;
+  const grep = (mode) => `grep -rlI${mode}${i} ${excl} -e ${q} . 2>/dev/null`;
+  const rgCmd = regex ? `{ ${rg(' -P')} || ${rg('')}; }` : rg(' -F');
+  const grepCmd = regex ? `{ ${grep('P')} || ${grep('E')}; }` : grep('F');
+  return `cd ${shQuote(rootPath)} && if command -v rg >/dev/null 2>&1; then ${rgCmd}; `
+    + `else ${grepCmd}; fi | head -n ${n}`;
+}
+
+const CANDIDATE_LIMIT = 2000;
+
 module.exports = {
   buildListScript, parseFileList, buildSearchScript, parseSearchOutput, EXCLUDED_DIRS, LIST_LIMIT, SEARCH_LIMIT,
+  buildCandidatesScript, CANDIDATE_LIMIT,
 };
