@@ -1,7 +1,7 @@
 ---
 title: Explorer de arquivos
-category: Editor
-order: 10
+category: Projetos e pastas
+order: 5
 ---
 
 # Explorer de arquivos
@@ -39,6 +39,8 @@ Para não travar a janela em projetos grandes, o "Expandir tudo":
 - **Tem limite de segurança:** para em 12 níveis de profundidade, 1.500 pastas ou 30.000 itens. Quando chega no limite, um aviso explica que a expansão foi interrompida; o que já foi aberto continua aberto e você pode seguir pasta a pasta.
 
 Se alguma pasta não puder ser lida (sem permissão, por exemplo), ela fica fechada e um aviso informa quantas falharam.
+
+Num workspace com várias pastas, o "Expandir tudo" abre cada pasta do workspace e as subpastas de todas elas; os limites valem para o conjunto.
 
 ## Pastas remotas (SSH)
 
