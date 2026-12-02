@@ -5,14 +5,14 @@
  * ("marcador=#cor"); as cores viram classes CSS geradas aqui.
  */
 
-import { getActiveEditor, getMonaco } from '../editor.js';
+import { forEachEditor, getAllEditors, getMonaco } from '../editor.js';
 import { registerModule } from '../modules-hub.js';
 import { modSettings, isModEnabled, onModSettings, mountModView } from './common.js';
 import { DEFAULT_TAGS, parseTags, findTaggedComments } from './highlight-tags.js';
 
 const ID = 'highlighter';
 const MAX_CHARS = 1024 * 1024; // arquivos maiores não são analisados
-let collection = null;
+const collections = new WeakMap(); // editor → decorações (um Monaco por grupo de editor)
 
 function tagList() {
   const tags = modSettings(ID).tags;
@@ -32,11 +32,14 @@ function syncStyles(tags) {
   )).join('\n');
 }
 
-function refresh() {
-  const editor = getActiveEditor();
+function refresh(editor) {
   const monaco = getMonaco();
   if (!editor || !monaco) return;
-  if (!collection) collection = editor.createDecorationsCollection();
+  let collection = collections.get(editor);
+  if (!collection) {
+    collection = editor.createDecorationsCollection();
+    collections.set(editor, collection);
+  }
   const model = editor.getModel();
   if (!model || !isModEnabled(ID) || model.getValueLength() > MAX_CHARS) {
     collection.clear();
@@ -73,16 +76,18 @@ export function setupHighlighter() {
     }),
   });
 
-  const editor = getActiveEditor();
-  if (!editor || !getMonaco()) return;
-  let timer = null;
-  const schedule = (delay = 150) => {
-    clearTimeout(timer);
-    timer = setTimeout(refresh, delay);
-  };
-  editor.onDidChangeModel(() => schedule(0));
-  editor.onDidChangeModelLanguage(() => schedule(0));
-  editor.onDidChangeModelContent(() => schedule());
-  onModSettings(() => schedule(0));
-  schedule(0);
+  if (!getMonaco()) return;
+  // Cada grupo de editor tem o seu Monaco: decora todos (os novos também)
+  forEachEditor((editor) => {
+    let timer = null;
+    const schedule = (delay = 150) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => refresh(editor), delay);
+    };
+    editor.onDidChangeModel(() => schedule(0));
+    editor.onDidChangeModelLanguage(() => schedule(0));
+    editor.onDidChangeModelContent(() => schedule());
+    schedule(0);
+  });
+  onModSettings(() => setTimeout(() => getAllEditors().forEach(refresh), 0));
 }

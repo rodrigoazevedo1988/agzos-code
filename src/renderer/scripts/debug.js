@@ -606,8 +606,8 @@ export async function setupDebug() {
     if (/[\\/]\.(agzos|vscode)[\\/]launch\.json$/.test(e.detail?.path || '')) refreshConfigs();
   });
   // Gancho para o registro de visualizações ("Abrir Visualização…"), quando existir.
-  window.AgzosViews?.registerView?.({ id: 'debug', label: 'Executar e Depurar', icon: 'bug-play', open: () => showView() });
-  window.AgzosViews?.registerView?.({ id: 'debug-console', label: 'Console de Depuração', icon: 'square-chevron-right', open: () => showConsole() });
+  window.AgzosViews?.registerView?.({ id: 'debug', label: 'Executar e Depurar', group: 'sidebar', icon: 'bug-play', hint: 'Ctrl+Shift+D', order: 45, open: () => showView() });
+  window.AgzosViews?.registerView?.({ id: 'debug-console', label: 'Console de Depuração', group: 'panel', order: 50, icon: 'square-chevron-right', open: () => showConsole() });
   // Atalhos para testes e2e/depuração.
   window.AgzosDebug = {
     state, breakpoints, start: startDebugging, stop: stopDebugging, command, evaluate, selectFrame, showView, showConsole,
