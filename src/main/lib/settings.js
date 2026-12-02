@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS = {
     formatOnSave: false,
     autoSave: 'off', // off | afterDelay | onFocusChange
     autoSaveDelay: 1000,
+    emmetTabExpand: true, // Emmet: Tab expande abreviação válida (HTML/JSX/CSS)
   },
   workbench: {
     sidebarPosition: 'left', // left | right

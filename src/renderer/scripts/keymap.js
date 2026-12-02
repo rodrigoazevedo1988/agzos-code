@@ -80,6 +80,7 @@ export function matchShortcut(e, { isMac = false } = {}) {
       if (k === 'o') return 'palette.symbols';
       if (k === 'e') return 'view.explorer';
       if (k === 'f') return 'view.search';
+      if (k === 'h') return 'search.replaceInFiles';
       if (k === 'g') return 'view.git';
       if (k === 'x') return 'view.modules';
       if (k === 'v') return 'markdown.previewSide';

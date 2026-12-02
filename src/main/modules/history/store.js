@@ -21,7 +21,7 @@ const crypto = require('node:crypto');
 const { planPrune } = require('./prune');
 
 const MAX_FILE_BYTES = 1024 * 1024;
-const ORIGINS = ['salvar', 'agente', 'vassoura', 'cofre', 'externo', 'restaurar'];
+const ORIGINS = ['salvar', 'agente', 'vassoura', 'cofre', 'externo', 'restaurar', 'substituir'];
 const ID_RE = /^\d{10,16}(?:-\d{1,4})?$/;
 const KEY_RE = /^[0-9a-f]{40}$/;
 const DEFAULT_LIMITS = { maxPerFile: 50, maxDays: 30, maxTotalMB: 300 };

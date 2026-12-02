@@ -247,6 +247,15 @@ contextBridge.exposeInMainWorld('agzos', {
     clear: (...args) => ipcRenderer.invoke('history:clear', ...args),
   },
 
+  // Localizar/Substituir nos Arquivos (ipc/search.js).
+  search: {
+    find: (root, opts) => ipcRenderer.invoke('search:find', root, opts),
+    replace: (root, opts) => ipcRenderer.invoke('search:replace', root, opts),
+    undoReplace: (opId) => ipcRenderer.invoke('search:undoReplace', opId),
+    preview: (p, opts) => ipcRenderer.invoke('search:preview', p, opts),
+    replaceText: (text, opts) => ipcRenderer.invoke('search:replaceText', text, opts),
+  },
+
   // Agzos Árvore (ipc/tree.js): generate(dir, opções) → { text, count, truncated }.
   tree: {
     generate: (dir, opts) => ipcRenderer.invoke('tree:generate', dir, opts),

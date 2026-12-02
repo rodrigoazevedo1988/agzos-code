@@ -278,6 +278,8 @@ require('./ipc/fs').register(ipcMain, {
   onDirRead: (sender, dir) => workspaces.watchDir(sender, dir),
   getFilesExclude: () => settingsStore?.load?.().files?.exclude,
 });
+// Localizar/Substituir nos Arquivos (1.2.5): busca local/remota e escrita com histórico.
+require('./ipc/search').register(ipcMain, { guardFor, getFilesExclude: () => settingsStore?.load?.().files?.exclude });
 require('./ipc/dialog').register(ipcMain, { ...deps, guardFor });
 require('./ipc/term').register(ipcMain, { guardFor });
 require('./ipc/ssh').register(ipcMain, { guardFor });

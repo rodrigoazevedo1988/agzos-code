@@ -30,6 +30,7 @@ const ORIGIN_LABEL = {
   cofre: 'antes do Cofre',
   restaurar: 'restaurado',
   externo: 'alteração externa',
+  substituir: 'antes de Substituir nos Arquivos',
 };
 
 let panel = null; // <section id="timeline">
