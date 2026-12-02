@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('agzos', {
   app: {
     info: () => ipcRenderer.invoke('app:info'),
     openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+    // Sobre › Novidades: { version, date, body } do CHANGELOG ou null.
+    changelog: () => ipcRenderer.invoke('app:changelog'),
+    openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),
   },
 
   // File system
@@ -390,6 +393,7 @@ contextBridge.exposeInMainWorld('agzos', {
       'menu:toggle-sidebar',
       'menu:check-updates',
       'menu:open-settings',
+      'menu:about',
     ];
     const handler = (channel) => (_e, ...args) => cb(channel, ...args);
     const handlers = channels.map((ch) => {

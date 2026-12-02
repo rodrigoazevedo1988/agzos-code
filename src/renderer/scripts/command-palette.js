@@ -1164,7 +1164,7 @@ export function showShortcutsModal() {
   modalEl.onclick = (e) => { if (e.target === modalEl) modalEl.hidden = true; };
 }
 
-async function showAbout() {
-  const info = await window.agzos.app.info();
-  alert(`Agzos Code ${info.version}\nElectron ${info.electron}\nNode ${info.node}\nPlatform: ${info.platform}/${info.arch}`);
+// Sobre: modal no tema escolhido (about-modal.js).
+function showAbout() {
+  return import('./about-modal.js').then((m) => m.showAbout());
 }
