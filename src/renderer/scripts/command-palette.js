@@ -17,6 +17,7 @@ import {
   parseQuery, parseLineColumn, clampPosition, markdownSymbols, flattenNavigationTree, symbolKindLabel, QUICK_ACCESS,
 } from './command-center-utils.js';
 import { positionPalette } from './command-center.js';
+import { mergeFolderFiles, foldersKey, workspaceRelative } from './workspace-utils.js';
 
 const State = window.AgzosState;
 
@@ -73,6 +74,8 @@ const COMMANDS = [
   // Visualização & Painéis
   { id: 'view.toggleSidebar',   label: 'Exibir: Alternar Barra Lateral (Sidebar)',      hint: 'Ctrl+B',         run: () => document.body.classList.toggle('sidebar-hidden') },
   { id: 'view.focusExplorer',   label: 'Exibir: Focar no Explorer de Arquivos',         hint: 'Ctrl+Shift+E',   run: () => switchView('explorer') },
+  { id: 'explorer.expandAll',   label: 'Explorer: Expandir Todas as Pastas',            hint: '',               run: () => import('./file-tree.js').then((m) => m.expandAllFolders()) },
+  { id: 'explorer.collapseAll', label: 'Explorer: Recolher Todas as Pastas',            hint: '',               run: () => import('./file-tree.js').then((m) => m.collapseAllFolders()) },
   { id: 'view.focusSearch',     label: 'Exibir: Focar na Busca no Projeto',             hint: 'Ctrl+Shift+F',   run: () => switchView('search') },
   { id: 'view.focusGit',        label: 'Exibir: Focar no Controle de Versão (Git)',     hint: 'Ctrl+Shift+G',   run: () => switchView('git') },
   { id: 'view.focusModules',    label: 'Exibir: Abrir Módulos Agzos',                   hint: 'Ctrl+Shift+X',   run: () => switchView('modules') },
@@ -367,7 +370,8 @@ async function updateResults() {
       .map((c) => ({ c, score: Math.max(fuzzyScore(c.label, q), c.description ? fuzzyScore(c.description, q) - 1 : -1) }))
       .filter((r) => r.score >= 0)
       .sort((a, b) => b.score - a.score)
-      .map((r) => r.c);
+      // Com busca a ordem é por relevância: sem os separadores de grupo
+      .map((r) => (q && r.c.groupStart ? { ...r.c, groupStart: undefined } : r.c));
     activeIndex = 0;
     renderList();
     notifyPickActive();
@@ -599,6 +603,7 @@ function recentEntries() {
 }
 
 function relativeToWorkspace(p) {
+  if (State.workspaceFolders?.length > 1) return workspaceRelative(State.workspaceFolders, p) || p;
   const root = State.workspaceRoot;
   if (root && p.startsWith(root)) return p.slice(root.length).replace(/^[\\/]+/, '') || p;
   return p;
@@ -672,7 +677,9 @@ function openFilesAsEntries() {
  * 30s; varreduras simultâneas compartilham a mesma promise (sem corrida).
  */
 function ensureWorkspaceFilesLoaded() {
-  const root = State.workspaceRoot;
+  // Workspace com várias pastas: a chave do cache inclui todas as raízes.
+  const multi = State.workspaceFolders?.length > 1;
+  const root = multi ? foldersKey(State.workspaceFolders) : State.workspaceRoot;
   if (!root || !window.agzos.fs?.findFiles) return Promise.resolve(openFilesAsEntries());
 
   const fresh = cachedFiles && root === lastWorkspaceRoot && Date.now() - cachedAt < QUICK_OPEN_TTL_MS;
@@ -683,14 +690,14 @@ function ensureWorkspaceFilesLoaded() {
   const promise = (async () => {
     let files;
     try {
-      files = await window.agzos.fs.findFiles(root, 1500);
+      files = multi ? await findFilesInFolders(State.workspaceFolders, 1500) : await window.agzos.fs.findFiles(root, 1500);
     } catch (err) {
       console.error('Falha ao varrer arquivos para Quick Open:', err);
       files = [];
     }
     if (!Array.isArray(files)) files = [];
     // Só grava no cache se ninguém invalidou nem trocou de raiz durante a varredura
-    if (gen === cacheGen && State.workspaceRoot === root) {
+    if (gen === cacheGen && (multi ? foldersKey(State.workspaceFolders) : State.workspaceRoot) === root) {
       cachedFiles = files;
       cachedAt = Date.now();
       lastWorkspaceRoot = root;
@@ -702,6 +709,18 @@ function ensureWorkspaceFilesLoaded() {
     if (inflightScan?.promise === promise) inflightScan = null;
   });
   return promise;
+}
+
+/** Quick Open em workspace com várias pastas: varre cada uma e junta (nome da pasta na frente). */
+async function findFilesInFolders(folders, max) {
+  const per = Math.max(200, Math.ceil(max / folders.length));
+  const perFolder = await Promise.all(folders.map(async (folder) => {
+    try { return { folder, files: await window.agzos.fs.findFiles(folder.path, per) }; } catch (err) {
+      console.warn('[quick open] pasta do workspace', folder.path, err);
+      return { folder, files: [] };
+    }
+  }));
+  return mergeFolderFiles(perFolder, max);
 }
 
 export function invalidateQuickOpenCache() {
@@ -742,6 +761,7 @@ function renderList() {
       renderRichItem(li, item);
     } else if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled || item.buttons)) {
       renderPickItem(li, item);
+      if (item.groupStart) li.dataset.group = item.groupStart;
     } else if (!item.path) {
       const label = document.createElement('span');
       label.textContent = item.label;
@@ -1113,6 +1133,10 @@ export function showShortcutsModal() {
     { key: 'Ctrl + S', desc: 'Arquivo: Salvar alterações' },
     { key: 'Ctrl + Shift + S', desc: 'Arquivo: Salvar como' },
     { key: 'Ctrl + W', desc: 'Arquivo: Fechar editor/aba ativa' },
+    { key: 'Ctrl + \\', desc: 'Exibir: Dividir o editor para a direita' },
+    { key: 'Ctrl + 1 / 2 / 3', desc: 'Exibir: Focar no 1º / 2º / 3º grupo de editores' },
+    { key: 'Shift + Alt + 0', desc: 'Exibir: Inverter layout do editor (linhas ↔ colunas)' },
+    { key: 'Ctrl + Shift + Q', desc: 'Exibir: Abrir Visualização…' },
     { key: 'Ctrl + K  Ctrl + W', desc: 'Arquivo: Fechar todos os editores' },
     { key: 'Ctrl + K  Ctrl + S', desc: 'Preferências: Atalhos de Teclado' },
     { key: "Ctrl + ` / Ctrl + '", desc: 'Exibir: Alternar Terminal Integrado' },
@@ -1164,7 +1188,7 @@ export function showShortcutsModal() {
   modalEl.onclick = (e) => { if (e.target === modalEl) modalEl.hidden = true; };
 }
 
-async function showAbout() {
-  const info = await window.agzos.app.info();
-  alert(`Agzos Code ${info.version}\nElectron ${info.electron}\nNode ${info.node}\nPlatform: ${info.platform}/${info.arch}`);
+// Sobre: modal no tema escolhido (about-modal.js).
+function showAbout() {
+  return import('./about-modal.js').then((m) => m.showAbout());
 }

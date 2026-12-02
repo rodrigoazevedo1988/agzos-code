@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.2.5 — 2026-12-02
+
+### Novidades
+
+- **GitHub: lista de repositórios**: ao clonar, escolha a conta e o app lista todos os repositórios dela (públicos e privados, inclusive de organizações), com busca. Não é mais preciso copiar a URL no GitHub.
+- **Explorer: Expandir todas as pastas**: novo botão ao lado de "Recolher" que abre pastas e subpastas de uma vez (com limite de segurança em projetos grandes), também em workspaces de várias pastas.
+- **SSH mais rápido**: o Explorer remoto lista pastas e abre arquivos com bem menos idas e voltas ao servidor.
+- **Módulos Agzos em modal**: além da barra lateral, uma galeria expandida e centralizada, com navegação por teclado e explicação ilustrada de cada módulo.
+- **Central de Ajuda** (Ajuda › Documentação): documentação com índice, busca e imagens, cobrindo as novidades desta versão.
+- **Workspaces com várias pastas**: Arquivo › Adicionar Pasta ao Workspace…, Salvar Workspace Como…, abrir arquivos `.agzos-workspace` (e `.code-workspace`). Explorer, busca e título da janela entendem várias pastas.
+- **Substituir nos Arquivos** (Ctrl+Shift+H): busca e troca em todo o projeto, com regex, maiúsculas, palavra inteira, incluir/excluir, prévia por arquivo e "Desfazer" de toda a troca. Funciona em pastas locais, SSH e workspaces.
+- **Emmet**: expanda abreviações com Tab ou Editar › Expandir Abreviação Emmet em HTML, JSX/TSX, Vue/Svelte e CSS/SCSS/Less; também "Envolver com Abreviação Emmet…".
+- **Layout do Editor (grupos de editores)**: Ver › Layout do Editor divide o editor para cima, baixo, esquerda ou direita (Ctrl+\), com layouts prontos (Único, Duas/Três Colunas, Duas/Três Linhas, Grade 2×2, Duas Linhas à Direita, Duas Colunas Embaixo), Unir Todos os Grupos e Inverter Layout (Shift+Alt+0). Arraste abas entre grupos (Ctrl copia), redimensione pelas divisórias e foque grupos com Ctrl+1/2/3. O layout é lembrado por pasta.
+- **Abrir Visualização…** (Ctrl+Shift+Q, menu Ver ou paleta): seletor rápido com todas as visualizações (Barra Lateral, Painel, Editor e Módulos Agzos).
+- **Executar e Depurar** (F5): depurador para Node.js com pontos de interrupção, passo a passo, variáveis, pilha de chamadas e expressões observadas; configurações em `.agzos/launch.json` (ou `.vscode/launch.json`).
+- **Console de Depuração**: avalia expressões no contexto pausado e mostra a saída do programa.
+- **Menu Executar completo**: Iniciar/Parar/Reiniciar Depuração, Executar sem Depuração, Passo a passo, Alternar/Remover pontos de interrupção, Abrir/Adicionar Configuração.
+- **Sobre o Agzos Code**: novo modal no tema escolhido, com versão, ambiente, novidades da versão e atalhos para copiar informações e abrir a pasta de dados.
+
+## 1.2.4 — 2026-12-01
+
+### Correções
+
+- macOS: o terminal continuava em "modo simples" (sem TTY), e `claude` e `opencode` falhavam ou travavam. O app carregava o node-pty de `app.asar.unpacked`, e o node-pty montava o caminho do `spawn-helper` como `app.asar.unpacked.unpacked`, que não existe. Agora, no macOS e no Linux, o node-pty carrega pelo caminho do asar; o Windows continua igual.
+
+## 1.2.3 — 2026-11-30
+
+### Correções
+
+- macOS: o terminal integrado abria em "modo simples" (sem TTY), e programas como `claude`, `opencode` e `vim` não rodavam ("Input must be provided either through stdin…"). O `spawn-helper` do node-pty saía sem permissão de execução no pacote. O build agora corrige a permissão antes da assinatura, e o terminal volta a ser um PTY de verdade.
+
 ## 1.2.2 — 2026-11-30
 
 ### Correções

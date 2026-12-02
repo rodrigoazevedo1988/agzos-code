@@ -18,3 +18,9 @@ test('título: só projeto, só arquivo, nada e remoto', async () => {
   assert.equal(formatWindowTitle({}), 'Agzos Code');
   assert.equal(formatWindowTitle({ folder: '/srv/app', file: '/srv/app/x.py', remoteHost: 'vps' }), 'app [SSH: vps] › x.py — Agzos Code');
 });
+
+test('título: workspace com várias pastas usa o nome do workspace', async () => {
+  const { formatWindowTitle } = await load();
+  assert.equal(formatWindowTitle({ folder: '/p/api', file: '/p/web/x.js', workspace: 'Loja (Workspace)' }), 'Loja (Workspace) › x.js — Agzos Code');
+  assert.equal(formatWindowTitle({ folder: '/p/api', workspace: 'Sem título (Workspace)' }), 'Sem título (Workspace) — Agzos Code');
+});

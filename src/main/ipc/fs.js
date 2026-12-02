@@ -68,12 +68,18 @@ const QUICK_OPEN_IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build'
  * getFilesExclude(): nomes ocultos no Explorer/Quick Open (settings.files.exclude).
  */
 function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude = () => DEFAULT_FILES_EXCLUDE }) {
-  const excluded = (name) => isExcludedName(name, normalizeFilesExclude(getFilesExclude()));
+  // Lê files.exclude uma vez por chamada: getFilesExclude() lê e interpreta o settings.json
+  // (antes era uma leitura por entrada — ~1 ms cada, 500 itens ≈ 0,5 s por pasta).
+  const excluderOf = () => {
+    const list = normalizeFilesExclude(getFilesExclude());
+    return (name) => isExcludedName(name, list);
+  };
   // Guard da janela que pediu (várias janelas: lib/window-guards.js).
   const guardOf = guardResolver({ guard, guardFor });
   ipcMain.handle('fs:readDir', async (evt, dirPath) => {
     if (!dirPath) throw new Error('dirPath required');
     const real = guardOf(evt?.sender).assertAllowed(dirPath);
+    const excluded = excluderOf();
     if (isRemote(dirPath)) {
       const list = await providerFor(real, evt?.sender).readDir(real);
       return list.filter((e) => !excluded(e.name));
@@ -92,6 +98,15 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     const detect = !!(opts && opts.detectBinary);
     if (isRemote(filePath)) {
       const prov = providerFor(realPath, evt?.sender);
+      if (typeof prov.readFileInfo === 'function') {
+        // Uma passada só no host (open + fstat + read), em vez de stat + sniff + readFile.
+        const info = await prov.readFileInfo(realPath, { maxBytes: 5 * 1024 * 1024, sniff: detect });
+        if (detect && info.binary) return { binary: true, size: info.size, mtime: info.mtime };
+        if (info.tooLarge) throw new Error('Arquivo muito grande (>5MB). Abra pelo terminal.');
+        const result = { content: info.buffer.toString('utf-8'), size: info.size, mtime: info.mtime };
+        if (detect) result.binary = false;
+        return result;
+      }
       const st = await prov.stat(realPath);
       if (detect && st.isFile && await looksBinaryRemote(prov, realPath)) {
         return { binary: true, size: st.size, mtime: st.mtime };
@@ -234,6 +249,7 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
 
     const results = [];
     const ignoredDirs = QUICK_OPEN_IGNORED_DIRS;
+    const excluded = excluderOf();
 
     async function scan(currentDir, relativePrefix = '', depth = 0) {
       if (depth > 12 || results.length >= maxResults) return;
@@ -277,6 +293,7 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     const maxResults = Math.min(Math.max(Number(maxResultsArg) || 1000, 1), remoteSearch.LIST_LIMIT);
     const res = await prov.execRaw(remoteSearch.buildListScript(prov.pathOf(rootUri), remoteSearch.LIST_LIMIT), { timeoutMs: 60_000 });
     const out = [];
+    const excluded = excluderOf();
     for (const rel of remoteSearch.parseFileList(res.stdout)) {
       if (out.length >= maxResults) break;
       const segs = rel.split('/');

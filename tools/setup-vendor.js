@@ -191,6 +191,21 @@ function copyTailwind() {
   console.log(`✓ Tailwind (browser) copiado (${formatSize(fs.statSync(src).size)})`);
 }
 
+// Emmet (1.2.5): módulo ES autocontido, importado sob demanda por scripts/emmet.js.
+function copyEmmet() {
+  const src = path.join(ROOT, 'node_modules', 'emmet', 'dist', 'emmet.es.js');
+  if (!fs.existsSync(src)) {
+    console.error('✗ emmet não encontrado em node_modules. Rode `npm install` primeiro.');
+    process.exit(1);
+  }
+  const dst = path.join(VENDOR, 'emmet');
+  fs.mkdirSync(dst, { recursive: true });
+  fs.copyFileSync(src, path.join(dst, 'emmet.es.js'));
+  const license = path.join(ROOT, 'node_modules', 'emmet', 'LICENSE');
+  if (fs.existsSync(license)) fs.copyFileSync(license, path.join(dst, 'LICENSE'));
+  console.log(`✓ Emmet copiado (${formatSize(fs.statSync(src).size)})`);
+}
+
 function dirSize(p) {
   let total = 0;
   function walk(d) {
@@ -217,6 +232,7 @@ function main() {
   copyMarkdown();
   copyOfficeViewers();
   copyTailwind();
+  copyEmmet();
   console.log('\nVendor pronto. Rode `npm start` para abrir o Agzos Code.');
 }
 

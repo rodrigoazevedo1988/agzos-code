@@ -1,6 +1,6 @@
 /**
- * Abas de visualização: monta o visualizador certo dentro de #viewer-host
- * (camada sobre o Monaco em #editor-host). O editor chama showViewer/hideViewer.
+ * Abas de visualização: monta o visualizador certo dentro da camada .viewer-host
+ * do grupo de editor (sobre o Monaco). O editor chama showViewer/hideViewer.
  *
  * file: { path, viewer, size, mtime } — viewer ∈ image|video|audio|pdf|sheet|
  *       docx|external|binary|md-preview
@@ -16,9 +16,12 @@ import { renderMarkdownViewer } from './markdown-view.js';
 import { renderDocx } from './docx.js';
 import { documentEngine } from './detect.js';
 
-let current = null;
+// Cada grupo de editor tem a sua camada (.viewer-host); sem host explícito vale
+// o #viewer-host (grupo focado).
+const mounted = new WeakMap(); // host → { path, dispose }
 
-function host() {
+function host(target) {
+  if (target) return target;
   let h = document.getElementById('viewer-host');
   if (!h) {
     h = el('div', { id: 'viewer-host', class: 'viewer-host' });
@@ -59,27 +62,28 @@ function build(file, ctx) {
   }
 }
 
-export function showViewer(file, ctx) {
-  hideViewer();
-  const h = host();
+export function showViewer(file, ctx, target) {
+  const h = host(target);
+  hideViewer(h);
   const view = build(file, ctx);
   h.replaceChildren(view.element);
   h.hidden = false;
   h.dataset.viewer = file.viewer;
-  current = { path: file.path, dispose: view.dispose };
+  mounted.set(h, { path: file.path, dispose: view.dispose });
 }
 
-export function hideViewer() {
+export function hideViewer(target) {
+  const h = target || document.getElementById('viewer-host');
+  if (!h) return;
+  const current = mounted.get(h);
   try { current?.dispose?.(); } catch { /* ignora */ }
-  current = null;
-  const h = document.getElementById('viewer-host');
-  if (h) {
-    h.hidden = true;
-    h.replaceChildren();
-    delete h.dataset.viewer;
-  }
+  mounted.delete(h);
+  h.hidden = true;
+  h.replaceChildren();
+  delete h.dataset.viewer;
 }
 
-export function viewerPath() {
-  return current?.path || null;
+export function viewerPath(target) {
+  const h = target || document.getElementById('viewer-host');
+  return (h && mounted.get(h)?.path) || null;
 }

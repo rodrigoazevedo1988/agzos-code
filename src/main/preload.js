@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('agzos', {
   app: {
     info: () => ipcRenderer.invoke('app:info'),
     openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+    // Sobre › Novidades: { version, date, body } do CHANGELOG ou null.
+    changelog: () => ipcRenderer.invoke('app:changelog'),
+    openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),
+  },
+  // Central de Ajuda (help-center.js): docs de src/renderer/help.
+  help: {
+    list: () => ipcRenderer.invoke('help:list'),
+    read: (slug) => ipcRenderer.invoke('help:read', slug),
   },
 
   // File system
@@ -239,6 +247,15 @@ contextBridge.exposeInMainWorld('agzos', {
     clear: (...args) => ipcRenderer.invoke('history:clear', ...args),
   },
 
+  // Localizar/Substituir nos Arquivos (ipc/search.js).
+  search: {
+    find: (root, opts) => ipcRenderer.invoke('search:find', root, opts),
+    replace: (root, opts) => ipcRenderer.invoke('search:replace', root, opts),
+    undoReplace: (opId) => ipcRenderer.invoke('search:undoReplace', opId),
+    preview: (p, opts) => ipcRenderer.invoke('search:preview', p, opts),
+    replaceText: (text, opts) => ipcRenderer.invoke('search:replaceText', text, opts),
+  },
+
   // Agzos Árvore (ipc/tree.js): generate(dir, opções) → { text, count, truncated }.
   tree: {
     generate: (dir, opts) => ipcRenderer.invoke('tree:generate', dir, opts),
@@ -261,6 +278,28 @@ contextBridge.exposeInMainWorld('agzos', {
       const handler = (_e, status) => cb(status);
       ipcRenderer.on('live:changed', handler);
       return () => ipcRenderer.removeListener('live:changed', handler);
+    },
+  },
+
+  // Executar e Depurar (ipc/debug.js): sessão por janela; onEvent(cb({ sessionId, type, … })).
+  debug: {
+    configs: () => ipcRenderer.invoke('debug:configs'),
+    start: (req) => ipcRenderer.invoke('debug:start', req),
+    trust: (payload) => ipcRenderer.invoke('debug:trust', payload),
+    stop: () => ipcRenderer.invoke('debug:stop'),
+    command: (cmd) => ipcRenderer.invoke('debug:command', cmd),
+    setBreakpoints: (file, list) => ipcRenderer.invoke('debug:setBreakpoints', file, list),
+    setExceptionMode: (mode) => ipcRenderer.invoke('debug:setExceptionMode', mode),
+    variables: (objectId) => ipcRenderer.invoke('debug:variables', objectId),
+    evaluate: (expr, opts) => ipcRenderer.invoke('debug:evaluate', expr, opts),
+    completions: (text, opts) => ipcRenderer.invoke('debug:completions', text, opts),
+    detect: () => ipcRenderer.invoke('debug:detect'),
+    loadBreakpoints: () => ipcRenderer.invoke('debug:loadBreakpoints'),
+    saveBreakpoints: (list) => ipcRenderer.invoke('debug:saveBreakpoints', list),
+    onEvent: (cb) => {
+      const handler = (_e, payload) => cb(payload);
+      ipcRenderer.on('debug:event', handler);
+      return () => ipcRenderer.removeListener('debug:event', handler);
     },
   },
 
@@ -319,6 +358,7 @@ contextBridge.exposeInMainWorld('agzos', {
     accountForCwd: (cwd) => ipcRenderer.invoke('github:accountForCwd', cwd),
     assign: (cwd, accountId) => ipcRenderer.invoke('github:assign', cwd, accountId),
     orgs: (accountId) => ipcRenderer.invoke('github:orgs', accountId),
+    repos: (accountId, options) => ipcRenderer.invoke('github:repos', accountId, options),
     publish: (cwd, options) => ipcRenderer.invoke('github:publish', cwd, options),
     prDefaults: (cwd) => ipcRenderer.invoke('github:prDefaults', cwd),
     createPr: (cwd, options) => ipcRenderer.invoke('github:createPr', cwd, options),
@@ -352,6 +392,15 @@ contextBridge.exposeInMainWorld('agzos', {
     open: (p) => ipcRenderer.invoke('workspace:open', p),
     close: () => ipcRenderer.invoke('workspace:close'),
     clearRecent: () => ipcRenderer.invoke('workspace:clearRecent'),
+    // Workspaces com várias pastas (1.2.5)
+    state: () => ipcRenderer.invoke('workspace:state'),
+    addFolder: (p) => ipcRenderer.invoke('workspace:addFolder', p),
+    removeFolder: (p) => ipcRenderer.invoke('workspace:removeFolder', p),
+    moveFolder: (p, delta) => ipcRenderer.invoke('workspace:moveFolder', p, delta),
+    openFile: (p) => ipcRenderer.invoke('workspace:openFile', p),
+    saveAs: () => ipcRenderer.invoke('workspace:saveAs'),
+    confirmClose: () => ipcRenderer.invoke('workspace:confirmClose'),
+    restore: () => ipcRenderer.invoke('workspace:restore'),
   },
 
   // Janela atual (barra de menus in-app)
@@ -389,6 +438,7 @@ contextBridge.exposeInMainWorld('agzos', {
       'menu:toggle-sidebar',
       'menu:check-updates',
       'menu:open-settings',
+      'menu:about',
     ];
     const handler = (channel) => (_e, ...args) => cb(channel, ...args);
     const handlers = channels.map((ch) => {

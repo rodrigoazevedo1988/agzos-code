@@ -12,8 +12,8 @@ const CODE_ACTIONS = [
  * texto/ícones nossos; o conteúdo do modelo já passou pelo DOMPurify.
  */
 /** Markdown (GFM) → HTML já sanitizado pelo DOMPurify, sem enfeites do chat. */
-export function sanitizeMarkdown(text) {
-  return window.DOMPurify.sanitize(window.marked.parse(String(text ?? ''), { gfm: true }));
+export function sanitizeMarkdown(text, purifyOptions) {
+  return window.DOMPurify.sanitize(window.marked.parse(String(text ?? ''), { gfm: true }), purifyOptions);
 }
 
 export function renderMarkdown(text) {

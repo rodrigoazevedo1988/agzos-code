@@ -4,23 +4,26 @@
  * Opções em settings.modules.inlineErrors: { enabled, severities, onlyCursorLine }.
  */
 
-import { getActiveEditor, getMonaco } from '../editor.js';
+import { forEachEditor, getAllEditors, getMonaco } from '../editor.js';
 import { registerModule } from '../modules-hub.js';
 import { modSettings, isModEnabled, onModSettings, mountModView } from './common.js';
 import { inlineErrorItems } from './inline-errors-core.js';
 
 const ID = 'inlineErrors';
-let collection = null;
+const collections = new WeakMap(); // editor → decorações (um Monaco por grupo de editor)
 
 function escapeMarkdown(text) {
   return String(text).replace(/[\\`*_{}[\]()#+\-.!<>|]/g, '\\$&');
 }
 
-function refresh() {
-  const editor = getActiveEditor();
+function refresh(editor) {
   const monaco = getMonaco();
   if (!editor || !monaco) return;
-  if (!collection) collection = editor.createDecorationsCollection();
+  let collection = collections.get(editor);
+  if (!collection) {
+    collection = editor.createDecorationsCollection();
+    collections.set(editor, collection);
+  }
   const model = editor.getModel();
   if (!model || !isModEnabled(ID)) {
     collection.clear();
@@ -64,22 +67,24 @@ export function setupInlineErrors() {
     }),
   });
 
-  const editor = getActiveEditor();
   const monaco = getMonaco();
-  if (!editor || !monaco) return;
-  let timer = null;
-  const schedule = () => {
-    clearTimeout(timer);
-    timer = setTimeout(refresh, 60);
-  };
-  monaco.editor.onDidChangeMarkers((uris) => {
-    const model = editor.getModel();
-    if (model && uris.some((u) => u.toString() === model.uri.toString())) schedule();
+  if (!monaco) return;
+  // Cada grupo de editor tem o seu Monaco: decora todos (os novos também)
+  forEachEditor((editor) => {
+    let timer = null;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => refresh(editor), 60);
+    };
+    monaco.editor.onDidChangeMarkers((uris) => {
+      const model = editor.getModel();
+      if (model && uris.some((u) => u.toString() === model.uri.toString())) schedule();
+    });
+    editor.onDidChangeModel(schedule);
+    editor.onDidChangeCursorPosition(() => {
+      if (modSettings(ID).onlyCursorLine === true) schedule();
+    });
+    schedule();
   });
-  editor.onDidChangeModel(schedule);
-  editor.onDidChangeCursorPosition(() => {
-    if (modSettings(ID).onlyCursorLine === true) schedule();
-  });
-  onModSettings(schedule);
-  schedule();
+  onModSettings(() => setTimeout(() => getAllEditors().forEach(refresh), 60));
 }

@@ -39,11 +39,40 @@ function errorFromResponse(status, body, { login } = {}) {
 
 function createGitHubApi({ token, login, fetchImpl = globalThis.fetch, base = apiBase(), timeoutMs = 20_000 } = {}) {
   async function request(method, urlPath, body) {
+    return (await send(method, `${base}${urlPath}`, body)).data;
+  }
+
+  /**
+   * GET de uma página: aceita caminho (`/user/repos?...`) ou URL absoluta vinda
+   * do cabeçalho `Link`. URL absoluta só é seguida se for da mesma origem da
+   * API (o token nunca vai para outro host).
+   * → { data, next: string|null, scopes: string[]|null }
+   */
+  async function getPage(urlOrPath) {
+    let url;
+    if (/^https?:\/\//i.test(urlOrPath)) {
+      if (new URL(urlOrPath).origin !== new URL(base).origin) {
+        throw new GitHubError('Paginação do GitHub apontou para outro endereço.', { kind: 'api' });
+      }
+      url = urlOrPath;
+    } else {
+      url = `${base}${urlOrPath}`;
+    }
+    const { data, headers } = await send('GET', url);
+    const rawScopes = headers?.get?.('x-oauth-scopes');
+    return {
+      data,
+      next: parseLinkNext(headers?.get?.('link')),
+      scopes: rawScopes == null ? null : rawScopes.split(',').map((x) => x.trim()).filter(Boolean),
+    };
+  }
+
+  async function send(method, url, body) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let res;
     try {
-      res = await fetchImpl(`${base}${urlPath}`, {
+      res = await fetchImpl(url, {
         method,
         headers: {
           Accept: 'application/vnd.github+json',
@@ -64,11 +93,12 @@ function createGitHubApi({ token, login, fetchImpl = globalThis.fetch, base = ap
     const text = await res.text().catch(() => '');
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!res.ok) throw errorFromResponse(res.status, data, { login });
-    return data;
+    return { data, headers: res.headers };
   }
 
   return {
     request,
+    getPage,
     getUser: () => request('GET', '/user'),
     listOrgs: () => request('GET', '/user/orgs?per_page=100'),
     getRepo: (owner, repo) => request('GET', `/repos/${enc(owner)}/${enc(repo)}`),
@@ -87,4 +117,14 @@ function createGitHubApi({ token, login, fetchImpl = globalThis.fetch, base = ap
 
 function enc(s) { return encodeURIComponent(String(s)); }
 
-module.exports = { createGitHubApi, apiBase, GitHubError, errorFromResponse, DEFAULT_API };
+/** Extrai a URL `rel="next"` de um cabeçalho `Link` do GitHub. */
+function parseLinkNext(link) {
+  if (!link) return null;
+  for (const part of String(link).split(',')) {
+    const m = part.match(/<([^>]+)>\s*;\s*rel="?([^";]+)"?/);
+    if (m && m[2].split(/\s+/).includes('next')) return m[1];
+  }
+  return null;
+}
+
+module.exports = { createGitHubApi, apiBase, GitHubError, errorFromResponse, parseLinkNext, DEFAULT_API };

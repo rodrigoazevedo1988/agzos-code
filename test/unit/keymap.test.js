@@ -153,3 +153,9 @@ test('matchShortcut: Ctrl+Shift+V abre a pré-visualização de Markdown ao lado
   // No terminal/inputs, Ctrl+Shift+V continua sendo colar.
   assert.equal(shouldHandleInTarget('markdown.previewSide', true), false);
 });
+
+test('Ctrl+Shift+H abre Substituir nos Arquivos (Ctrl+H continua no editor)', async () => {
+  const { matchShortcut } = await load('keymap.js');
+  assert.equal(matchShortcut(ev({ key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true })), 'search.replaceInFiles');
+  assert.equal(matchShortcut(ev({ key: 'h', code: 'KeyH', ctrlKey: true })), 'editor.replace');
+});
