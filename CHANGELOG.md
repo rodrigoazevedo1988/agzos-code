@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4 — 2026-12-01
+
+### Correções
+
+- macOS: o terminal continuava em "modo simples" (sem TTY), e `claude` e `opencode` falhavam ou travavam. O app carregava o node-pty de `app.asar.unpacked`, e o node-pty montava o caminho do `spawn-helper` como `app.asar.unpacked.unpacked`, que não existe. Agora, no macOS e no Linux, o node-pty carrega pelo caminho do asar; o Windows continua igual.
+
 ## 1.2.3 — 2026-11-30
 
 ### Correções

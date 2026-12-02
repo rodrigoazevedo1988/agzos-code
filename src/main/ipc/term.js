@@ -30,6 +30,21 @@ const SSH_ALLOWLIST = ['ssh'];
 let ptyModule; // undefined = não tentado; null = indisponível
 let ptyLoadError = null;
 
+/**
+ * Caminho de carga do node-pty empacotado (asarUnpack).
+ * - Windows: carrega de app.asar.unpacked, para o worker do ConPTY e os .node
+ *   resolverem fora do asar.
+ * - macOS/Linux: mantém o caminho do asar. O node-pty já troca `app.asar` por
+ *   `app.asar.unpacked` no caminho do spawn-helper; carregar de
+ *   app.asar.unpacked gerava `app.asar.unpacked.unpacked`, o posix_spawn falhava
+ *   e o terminal caía no modo pipes (sem TTY) — 1.2.3 e anteriores no Mac.
+ */
+function ptyEntry(resolved, platform = process.platform, sep = path.sep) {
+  const asarSeg = `app.asar${sep}`;
+  if (platform !== 'win32' || !resolved.includes(asarSeg)) return resolved;
+  return resolved.replace(asarSeg, `app.asar.unpacked${sep}`);
+}
+
 function loadPty() {
   if (ptyModule !== undefined) return ptyModule;
   if (process.env.AGZOS_TERM_NO_PTY === '1') {
@@ -38,15 +53,7 @@ function loadPty() {
     return ptyModule;
   }
   try {
-    // Empacotado: node-pty fica em app.asar.unpacked (asarUnpack). Carregar
-    // pelo caminho real faz o worker do ConPTY, o spawn-helper e os .node
-    // resolverem fora do asar.
-    let entry = require.resolve('node-pty');
-    const asarSeg = `app.asar${path.sep}`;
-    if (entry.includes(asarSeg)) {
-      entry = entry.replace(asarSeg, `app.asar.unpacked${path.sep}`);
-    }
-    ptyModule = require(entry);
+    ptyModule = require(ptyEntry(require.resolve('node-pty')));
   } catch (err) {
     ptyModule = null;
     ptyLoadError = err && err.message ? err.message : String(err);
@@ -751,6 +758,7 @@ module.exports = {
   killAll,
   // exportados para testes
   resolveShell,
+  ptyEntry,
   shellArgs,
   detectProfiles,
   resolveLaunch,
