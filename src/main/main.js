@@ -429,6 +429,8 @@ require('./ipc/chat-history').register(ipcMain, {
   getRecentFolders: () => settingsStore.load().recentFolders || [],
 });
 require('./ipc/app-info').register(ipcMain, deps);
+// Central de Ajuda (1.2.5): docs .md de src/renderer/help, descobertos pelo nome do arquivo.
+require('./ipc/help').register(ipcMain);
 const updater = require('./updater').createUpdater({
   app,
   // Um aviso só, na janela focada (evita um confirm por janela).
