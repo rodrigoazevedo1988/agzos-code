@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('agzos', {
     changelog: () => ipcRenderer.invoke('app:changelog'),
     openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),
   },
+  // Central de Ajuda (help-center.js): docs de src/renderer/help.
+  help: {
+    list: () => ipcRenderer.invoke('help:list'),
+    read: (slug) => ipcRenderer.invoke('help:read', slug),
+  },
 
   // File system
   fs: {
