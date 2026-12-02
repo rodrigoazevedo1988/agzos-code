@@ -367,7 +367,8 @@ async function updateResults() {
       .map((c) => ({ c, score: Math.max(fuzzyScore(c.label, q), c.description ? fuzzyScore(c.description, q) - 1 : -1) }))
       .filter((r) => r.score >= 0)
       .sort((a, b) => b.score - a.score)
-      .map((r) => r.c);
+      // Com busca a ordem é por relevância: sem os separadores de grupo
+      .map((r) => (q && r.c.groupStart ? { ...r.c, groupStart: undefined } : r.c));
     activeIndex = 0;
     renderList();
     notifyPickActive();
@@ -742,6 +743,7 @@ function renderList() {
       renderRichItem(li, item);
     } else if (currentMode === 'pick' && (item.icon || item.description || item.badge || item.disabled || item.buttons)) {
       renderPickItem(li, item);
+      if (item.groupStart) li.dataset.group = item.groupStart;
     } else if (!item.path) {
       const label = document.createElement('span');
       label.textContent = item.label;
@@ -1113,6 +1115,10 @@ export function showShortcutsModal() {
     { key: 'Ctrl + S', desc: 'Arquivo: Salvar alterações' },
     { key: 'Ctrl + Shift + S', desc: 'Arquivo: Salvar como' },
     { key: 'Ctrl + W', desc: 'Arquivo: Fechar editor/aba ativa' },
+    { key: 'Ctrl + \\', desc: 'Exibir: Dividir o editor para a direita' },
+    { key: 'Ctrl + 1 / 2 / 3', desc: 'Exibir: Focar no 1º / 2º / 3º grupo de editores' },
+    { key: 'Shift + Alt + 0', desc: 'Exibir: Inverter layout do editor (linhas ↔ colunas)' },
+    { key: 'Ctrl + Shift + Q', desc: 'Exibir: Abrir Visualização…' },
     { key: 'Ctrl + K  Ctrl + W', desc: 'Arquivo: Fechar todos os editores' },
     { key: 'Ctrl + K  Ctrl + S', desc: 'Preferências: Atalhos de Teclado' },
     { key: "Ctrl + ` / Ctrl + '", desc: 'Exibir: Alternar Terminal Integrado' },

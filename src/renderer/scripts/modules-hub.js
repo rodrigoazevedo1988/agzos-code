@@ -5,7 +5,7 @@
  *
  * API:
  *   registerModule({ id, label, icon, description, comingSoon = false, open(container) })
- *   openModule(id) → boolean · showModulesHub()
+ *   openModule(id) → boolean · showModulesHub() · listModules()
  */
 
 import { lucideIcon } from './lucide.js';
@@ -32,6 +32,11 @@ export function registerModule(def) {
     ...def,
   });
   if (currentId === null) renderHub();
+}
+
+/** Módulos registrados (cópias), na ordem de registro — usado por "Abrir Visualização…". */
+export function listModules() {
+  return [...modules.entries()].map(([id, def]) => ({ ...def, id }));
 }
 
 /** Abre a view de um módulo no painel. Card "Em breve" ou id desconhecido → false. */

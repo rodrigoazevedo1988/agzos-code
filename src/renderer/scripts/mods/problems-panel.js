@@ -123,7 +123,8 @@ export function setupProblemsPanel() {
     timer = setTimeout(render, 120);
   };
   monaco.editor.onDidChangeMarkers((uris) => {
-    const model = editor.getModel();
+    // Editor do grupo focado (muda ao trocar de grupo de editor)
+    const model = getActiveEditor()?.getModel();
     if (model && uris.some((u) => u.toString() === model.uri.toString())) schedule();
   });
   editor.onDidChangeModel(schedule);

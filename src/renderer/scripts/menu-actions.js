@@ -15,6 +15,7 @@ export const REPO_URL = 'https://github.com/rodrigoazevedo1988/agzos-code';
 
 const editorMod = () => import('./editor.js');
 const terminalMod = () => import('./terminal.js');
+const groupsMod = () => import('./editor-groups.js');
 
 async function saveSettings() {
   await window.agzos.settings.save(State.settings);
@@ -129,6 +130,57 @@ async function toggleStatusBar() {
   State.settings.workbench.statusBarVisible = State.settings.workbench.statusBarVisible === false;
   applyStatusBarVisibility();
   await saveSettings();
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Layout do Editor (grupos)                                                  */
+/* -------------------------------------------------------------------------- */
+const LAYOUT_PRESETS = [
+  ['single', 'Único'],
+  ['twoColumns', 'Duas Colunas'],
+  ['threeColumns', 'Três Colunas'],
+  ['twoRows', 'Duas Linhas'],
+  ['threeRows', 'Três Linhas'],
+  ['grid', 'Grade (2×2)'],
+  ['twoRowsRight', 'Duas Linhas à Direita'],
+  ['twoColumnsBottom', 'Duas Colunas Embaixo'],
+];
+
+function editorLayoutCommands() {
+  const split = (dir) => () => groupsMod().then((m) => m.splitEditor(dir));
+  return [
+    { id: 'editor.splitRight', label: 'Exibir: Dividir Editor para a Direita', hint: 'Ctrl+\\', run: split('right') },
+    { id: 'editor.splitDown',  label: 'Exibir: Dividir Editor para Baixo',     run: split('down') },
+    { id: 'editor.splitLeft',  label: 'Exibir: Dividir Editor para a Esquerda', run: split('left') },
+    { id: 'editor.splitUp',    label: 'Exibir: Dividir Editor para Cima',      run: split('up') },
+    ...LAYOUT_PRESETS.map(([id, label]) => ({
+      id: `editor.layout.${id}`, label: `Exibir: Layout do Editor — ${label}`,
+      run: () => groupsMod().then((m) => m.applyLayoutPreset(id)),
+    })),
+    { id: 'editor.joinAllGroups', label: 'Exibir: Unir Todos os Grupos de Editores', run: () => groupsMod().then((m) => m.joinAllGroups()) },
+    { id: 'editor.flipLayout',    label: 'Exibir: Inverter Layout do Editor', hint: 'Shift+Alt+0', run: () => groupsMod().then((m) => m.flipEditorLayout()) },
+    { id: 'editor.closeGroup',    label: 'Exibir: Fechar Grupo de Editores', run: () => groupsMod().then((m) => m.closeGroup()) },
+    { id: 'editor.focusGroup1',   label: 'Exibir: Focar no Primeiro Grupo de Editores', hint: 'Ctrl+1', run: () => groupsMod().then((m) => m.focusGroupByIndex(1)) },
+    { id: 'editor.focusGroup2',   label: 'Exibir: Focar no Segundo Grupo de Editores',  hint: 'Ctrl+2', run: () => groupsMod().then((m) => m.focusGroupByIndex(2)) },
+    { id: 'editor.focusGroup3',   label: 'Exibir: Focar no Terceiro Grupo de Editores', hint: 'Ctrl+3', run: () => groupsMod().then((m) => m.focusGroupByIndex(3)) },
+    { id: 'editor.moveToNextGroup', label: 'Exibir: Mover Editor para o Próximo Grupo', run: () => groupsMod().then((m) => m.moveActiveEditor(1)) },
+    { id: 'editor.moveToPrevGroup', label: 'Exibir: Mover Editor para o Grupo Anterior', run: () => groupsMod().then((m) => m.moveActiveEditor(-1)) },
+    { id: 'view.openView', label: 'Exibir: Abrir Visualização…', hint: 'Ctrl+Shift+Q', run: () => import('./open-view.js').then((m) => setTimeout(m.showOpenViewPicker, 0)) },
+  ];
+}
+
+/** Atalhos dos grupos (Ctrl+\, Ctrl+1..9, Shift+Alt+0) e de Abrir Visualização (Ctrl+Shift+Q). */
+async function bindLayoutShortcuts() {
+  const m = await groupsMod();
+  m.bindGroupShortcuts();
+  document.addEventListener('keydown', (e) => {
+    if (State.onboardingActive || State.welcomeOpen) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (!ctrl || !e.shiftKey || e.altKey || (e.code !== 'KeyQ' && e.key?.toLowerCase() !== 'q')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    runCommand('view.openView');
+  }, true);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -281,7 +333,10 @@ export function setupMenuActions() {
     { id: 'help.license',       label: 'Ajuda: Ver Licença',                 run: openUrl(`${REPO_URL}/blob/main/LICENSE`) },
     { id: 'help.privacy',       label: 'Ajuda: Declaração de Privacidade',   run: () => import('./settings-modal.js').then((m) => m.openSettingsModal('privacy')) },
     { id: 'window.devtools',    label: 'Ajuda: Alternar Ferramentas de Desenvolvedor', hint: 'Ctrl+Shift+I', run: () => window.agzos.window.toggleDevTools() },
+    // Layout do Editor e Abrir Visualização
+    ...editorLayoutCommands(),
   ]);
+  bindLayoutShortcuts().catch((e) => console.warn('[layout] atalhos', e));
 }
 
 async function pickRecent() {

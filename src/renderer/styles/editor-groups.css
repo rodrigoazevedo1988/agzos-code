@@ -1,0 +1,116 @@
+/* =========================================================================
+   Grupos de editor (Exibir › Layout do Editor) — editor-groups.js
+   Só variáveis de tema (themes.css), para seguir qualquer tema.
+   ========================================================================= */
+
+.eg-root {
+  position: absolute; inset: 0;
+  display: flex;
+  min-width: 0; min-height: 0;
+}
+.eg-branch { display: flex; min-width: 0; min-height: 0; }
+.eg-branch.eg-row { flex-direction: row; }
+.eg-branch.eg-column { flex-direction: column; }
+
+.editor-group {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0;
+  position: relative;
+  background: var(--bg);
+  outline: none;
+}
+
+/* Faixa de abas de cada grupo (o grupo focado também tem #tabs-bar/#tabs) */
+.eg-tabs-bar {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.eg-tabs-bar .tabs {
+  display: flex;
+  flex: 1; min-width: 0;
+  min-height: 30px; /* grupo vazio: mesma altura de uma faixa com abas */
+  background: var(--bg-soft);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.eg-tabs-bar .tabs::-webkit-scrollbar { height: 4px; }
+.eg-tabs-bar .tabs::-webkit-scrollbar-thumb { background: var(--line-2); }
+
+.eg-group-actions {
+  order: 10;
+  display: flex; align-items: center; gap: 2px;
+  padding: 0 4px;
+}
+.eg-btn { color: var(--fg-mute); }
+.eg-btn:hover { color: var(--fg); }
+/* Com um grupo só, "Fechar Grupo" não faz sentido */
+.eg-root:not(.eg-multi) .eg-group-actions .eg-btn:last-child { display: none; }
+
+/* Corpo: Monaco + camada de visualização + estado vazio */
+.eg-body {
+  flex: 1;
+  position: relative;
+  min-width: 0; min-height: 0;
+  overflow: hidden;
+}
+.eg-monaco { position: absolute; inset: 0; }
+
+.eg-empty {
+  display: none;
+  position: absolute; inset: 0;
+  z-index: 3;
+  flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+  background: var(--bg);
+  color: var(--fg-mute);
+  font-size: 12px;
+}
+.editor-group.is-empty .eg-empty { display: flex; }
+.eg-empty-title { font-size: 13px; color: var(--fg-dim); }
+
+/* Grupo sem foco: aba ativa sem o destaque da cor de acento */
+.eg-root.eg-multi .editor-group:not(.focused) .tab.active { color: var(--fg-dim); }
+.eg-root.eg-multi .editor-group:not(.focused) .tab.active::before { background: var(--line-2); }
+
+/* Divisórias redimensionáveis */
+.eg-sash {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  background: var(--line);
+  transition: background 0.15s ease;
+}
+.eg-sash-row { width: 1px; cursor: col-resize; }
+.eg-sash-column { height: 1px; cursor: row-resize; }
+.eg-sash::after { content: ''; position: absolute; }
+.eg-sash-row::after { top: 0; bottom: 0; left: -3px; right: -3px; }
+.eg-sash-column::after { left: 0; right: 0; top: -3px; bottom: -3px; }
+.eg-sash:hover, .eg-sash.active { background: var(--accent); }
+body.eg-resizing-col, body.eg-resizing-col * { cursor: col-resize !important; user-select: none; }
+body.eg-resizing-row, body.eg-resizing-row * { cursor: row-resize !important; user-select: none; }
+/* iframes (PDF) engoliriam o arraste */
+body.eg-resizing-col iframe, body.eg-resizing-row iframe,
+body.eg-dragging-tab iframe { pointer-events: none; }
+
+/* Arrastar abas */
+.tab.dragging { opacity: 0.5; }
+.tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tabs.drop-end .tab:last-child { box-shadow: inset -2px 0 0 var(--accent); }
+.eg-drop-overlay {
+  position: absolute; inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent);
+  transition: inset 0.08s ease;
+}
+.eg-drop-overlay[data-zone="left"] { right: 50%; }
+.eg-drop-overlay[data-zone="right"] { left: 50%; }
+.eg-drop-overlay[data-zone="up"] { bottom: 50%; }
+.eg-drop-overlay[data-zone="down"] { top: 50%; }
