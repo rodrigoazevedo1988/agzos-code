@@ -438,6 +438,9 @@ function ensureModel(path, file) {
   if (existing) return existing;
   const model = monaco.editor.createModel(file.content ?? '', detectLanguage(file.path || path));
   models.set(path, model);
+  // Caminho no modelo: o depurador (debug-editor.js) acha breakpoints e a linha
+  // atual de cada grupo por ele (mesmo contrato de setModelPath).
+  model.__agzosPath = path;
   model.onDidChangeContent(() => onModelEdited(path, model));
   return model;
 }

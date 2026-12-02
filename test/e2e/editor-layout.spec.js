@@ -223,6 +223,30 @@ test.describe('Layout do Editor (grupos)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('depurador: ponto de interrupção aparece no grupo certo (modelo compartilhado)', async () => {
+    const { page, dir, errors } = ctx;
+    await open(page, path.join(dir, 'util.js'));
+    await split(page);
+    await open(page, path.join(dir, 'app.js'));
+    await split(page);
+    // grupos: [util.js] [app.js] [app.js]; F9 na linha 2 do app.js no grupo focado
+    await page.evaluate(() => import('./scripts/editor.js').then((m) => {
+      const ed = m.getActiveEditor();
+      ed.setPosition({ lineNumber: 2, column: 1 });
+      ed.focus();
+    }));
+    await page.keyboard.press('F9');
+    const groups = page.locator('.editor-group');
+    await expect(groups.nth(1).locator('.debug-bp-glyph')).toHaveCount(1);
+    await expect(groups.nth(2).locator('.debug-bp-glyph')).toHaveCount(1);
+    await expect(groups.nth(0).locator('.debug-bp-glyph')).toHaveCount(0);
+    expect(await page.evaluate(async () => {
+      const m = await import('./scripts/editor-groups.js');
+      return m.getGroups().map((g) => g.editor.getModel()?.__agzosPath?.split('/').pop());
+    })).toEqual(['util.js', 'app.js', 'app.js']);
+    expect(errors).toEqual([]);
+  });
+
   test('menu Ver › Layout do Editor funciona (sem "Em breve")', async () => {
     const { page, dir, errors } = ctx;
     test.skip(!(await page.locator('#menubar').isVisible()), 'barra de menus in-app oculta');

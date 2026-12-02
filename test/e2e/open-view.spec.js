@@ -23,7 +23,7 @@ test('Abrir Visualização… lista as visualizações agrupadas e abre a escolh
     await expect(page.locator('#cmd-overlay')).toBeVisible();
     await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', /visualização/i);
     const labels = await page.locator('#cmd-list li .cmd-pick-label').allTextContents();
-    for (const l of ['Explorer', 'Busca', 'Terminal', 'Portas', 'Problemas', 'Configurações', 'Boas-vindas']) {
+    for (const l of ['Explorer', 'Busca', 'Terminal', 'Portas', 'Problemas', 'Configurações', 'Boas-vindas', 'Executar e Depurar', 'Console de Depuração']) {
       expect(labels).toContain(l);
     }
     // Primeiro de cada grupo marca o início do grupo
@@ -49,9 +49,9 @@ test('registerView() de outro recurso aparece no seletor e pela paleta', async (
   try {
     await page.evaluate(async () => {
       const m = await import('./scripts/view-registry.js');
-      m.registerGroup({ id: 'debug', label: 'Depuração', order: 15 });
+      m.registerGroup({ id: 'testes', label: 'Grupo de Teste', order: 15 });
       m.registerView({
-        id: 'test.debug', label: 'Executar e Depurar', group: 'debug', icon: 'bug',
+        id: 'test.debug', label: 'Visualização Zeta de Teste', group: 'testes', icon: 'bug',
         open: () => { window.__openedView = 'test.debug'; },
       });
     });
@@ -62,8 +62,8 @@ test('registerView() de outro recurso aparece no seletor e pela paleta', async (
     await expect(page.locator('#cmd-list li.active')).toContainText('Exibir: Abrir Visualização…');
     await page.keyboard.press('Enter');
     await expect(page.locator('#cmd-input')).toHaveAttribute('placeholder', /visualização/i);
-    await expect(page.locator('#cmd-list li.cmd-group-start[data-group="Depuração"]')).toHaveCount(1);
-    await page.locator('#cmd-input').fill('depurar');
+    await expect(page.locator('#cmd-list li.cmd-group-start[data-group="Grupo de Teste"]')).toHaveCount(1);
+    await page.locator('#cmd-input').fill('zeta');
     await page.keyboard.press('Enter');
     await expect.poll(() => page.evaluate(() => window.__openedView)).toBe('test.debug');
     expect(errors).toEqual([]);

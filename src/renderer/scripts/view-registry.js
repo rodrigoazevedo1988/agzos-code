@@ -98,3 +98,8 @@ export const registerGroup = app.registerGroup;
 export const listViews = app.listViews;
 export const openView = app.openView;
 export const viewPickerItems = app.pickerItems;
+
+// Acesso sem import (ex.: debug.js): window.AgzosViews.registerView({ id, label, group, icon, open })
+if (typeof window !== 'undefined') {
+  window.AgzosViews = { registerView, registerGroup, listViews, openView };
+}

@@ -26,6 +26,8 @@ import * as editorApi from './editor.js';
 import { renderTabs } from './tabs.js';
 import { lucideIcon } from './lucide.js';
 import { isEditableTarget } from './keymap.js';
+// Carrega cedo o registro de visualizações (window.AgzosViews) para quem registra no boot
+import './view-registry.js';
 
 const State = window.AgzosState;
 
