@@ -101,6 +101,48 @@ test('Expandir todas as pastas: desce nas subpastas, pula node_modules/.git, par
   }
 });
 
+test('Expandir todas as pastas em workspace com 2 pastas: percorre cada raiz (sem ler a raiz virtual)', async () => {
+  test.setTimeout(60000);
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-expand-ws-')));
+  const api = path.join(base, 'api');
+  const web = path.join(base, 'web');
+  fs.mkdirSync(path.join(api, 'src', 'rotas'), { recursive: true });
+  fs.writeFileSync(path.join(api, 'src', 'rotas', 'usuarios.js'), '1');
+  fs.mkdirSync(path.join(api, 'node_modules', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(web, 'assets', 'img'), { recursive: true });
+  fs.writeFileSync(path.join(web, 'assets', 'img', 'logo.svg'), '<svg/>');
+  const { app, page, errors } = await launchApp({ settings: { welcomeSeen: true, onboardingCompleted: true } });
+  try {
+    await app.evaluate(({ dialog }, dirs) => {
+      const queue = [...dirs];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [queue.shift()] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    }, [api, web]);
+    const run = (id) => page.evaluate(async (c) => (await import('./scripts/command-palette.js')).runCommand(c), id);
+    await run('file.openFolder');
+    await expect(page.locator('#file-tree .tree-row[data-path$="/api/src"]')).toBeVisible();
+    await run('workspace.addFolder');
+    const roots = page.locator('#file-tree .tree-root > .tree-row');
+    await expect(roots).toHaveCount(2);
+    await page.locator('#btn-collapse-folders').click();
+    await expect(page.locator('.tree-row', { hasText: 'usuarios.js' })).toHaveCount(0);
+
+    const stats = await page.evaluate(async () => (await import('./scripts/file-tree.js')).expandAllFolders());
+    expect(stats.errors).toBe(0);
+    expect(stats.limited).toBe(false);
+    await expect(roots).toHaveCount(2);
+    await expect(page.locator('.tree-row', { hasText: 'usuarios.js' })).toBeVisible();
+    await expect(page.locator('.tree-row', { hasText: 'logo.svg' })).toBeVisible();
+    await expect(page.locator('.tree-row[data-path$="/api/node_modules"]')).toBeVisible();
+    await expect(page.locator('.tree-row[data-path$="/node_modules/lib"]')).toHaveCount(0);
+    await expect(page.locator('.toast.error')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('título da janela mostra projeto › arquivo ativo', async () => {
   const ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-title-')));
   fs.writeFileSync(path.join(ws, 'README.md'), '# oi\n');

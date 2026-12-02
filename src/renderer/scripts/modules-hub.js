@@ -70,6 +70,16 @@ export function openModule(id) {
   return true;
 }
 
+/** Módulos registrados, na ordem dos cards (para o modal expandido, modules-gallery.js). */
+export function listModules() {
+  return sortedModules();
+}
+
+/** true se o módulo não foi desabilitado em settings.modules. */
+export function isModuleEnabled(id) {
+  return isEnabled(id);
+}
+
 /** Volta para a lista de cards (e mostra o painel do hub). */
 export function showModulesHub() {
   showView();
@@ -167,4 +177,33 @@ export function setupModulesHub({ switchSidebarView } = {}) {
   // Estado habilitado/desabilitado muda nas Configurações (settings-modal.js).
   window.addEventListener('agzos:modules-settings', () => renderHub());
   renderHub();
+  setupExpandButton();
+}
+
+/**
+ * Botão "Expandir" no cabeçalho da lateral: abre o modal grande dos módulos.
+ * Só aparece com o painel do hub visível (segue o atributo hidden do #panel-modules,
+ * que o switchSidebarView do app.js controla).
+ */
+function setupExpandButton() {
+  const header = document.querySelector('#sidebar .sidebar-header');
+  const panel = host();
+  if (!header || !panel || document.getElementById('modules-actions')) return;
+  const actions = document.createElement('div');
+  actions.className = 'sidebar-actions';
+  actions.id = 'modules-actions';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'icon-btn';
+  btn.id = 'btn-modules-expand';
+  btn.title = 'Expandir Módulos Agzos';
+  btn.setAttribute('aria-label', 'Expandir Módulos Agzos');
+  btn.setAttribute('aria-haspopup', 'dialog');
+  btn.appendChild(lucideIcon('maximize-2', { size: 15 }));
+  btn.addEventListener('click', () => import('./modules-gallery.js').then((m) => m.openModulesGallery({ select: currentId })));
+  actions.appendChild(btn);
+  header.appendChild(actions);
+  const sync = () => { actions.hidden = panel.hidden; };
+  new MutationObserver(sync).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  sync();
 }

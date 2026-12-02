@@ -19,6 +19,7 @@ import { getXtermTheme } from './theme-manager.js';
 import {
   createSessionStore, defaultTitle, resizeSplit, portUrl, portHostLabel, normalizePorts,
 } from './terminal-sessions.js';
+import { activeFolder } from './workspace-utils.js';
 
 const State = window.AgzosState;
 
@@ -358,7 +359,8 @@ async function spawnSession(session) {
   pendingSpawns += 1;
   let res;
   try {
-    const opts = { cwd: State.workspaceRoot || null };
+    // Workspace com várias pastas: a pasta escolhida ou a do arquivo ativo (senão a primeira).
+    const opts = { cwd: session.cwdOverride || activeFolder(State.workspaceFolders || [], State.activePath)?.path || State.workspaceRoot || null };
     if (session.ssh) opts.ssh = { ...session.ssh };
     else if (session.profile?.id === 'ssh-remote') opts.remote = session.profile.remote || State.workspaceRoot;
     else if (session.profile?.id) opts.profileId = session.profile.id;
@@ -421,7 +423,7 @@ async function spawnSession(session) {
  * sistema; o main valida e monta os argumentos. `title` sobrepõe o título.
  * O perfil "SSH…" (picker) sem `ssh` abre o seletor de conexão remota.
  */
-export async function createTerminal({ profileId = null, split = false, focus = true, ssh = null, title = null } = {}) {
+export async function createTerminal({ profileId = null, split = false, focus = true, ssh = null, title = null, cwd = null } = {}) {
   setupTerminalPanel();
   const { profiles, defaultId } = await getTerminalProfiles();
   let profile = null;
@@ -453,6 +455,7 @@ export async function createTerminal({ profileId = null, split = false, focus = 
     id, termId: null, xterm, fit, host, profile, ssh: ssh ? { ...ssh } : null,
     title: defaultTitle(profile.label, store.ordered().map((s) => s.title)),
     mode: null, output: '', exited: false, disposed: false, weight: 1,
+    cwdOverride: typeof cwd === 'string' && cwd ? cwd : null, // pasta escolhida (workspace com várias pastas)
   };
   store.add(session, { split });
   layoutGroups();

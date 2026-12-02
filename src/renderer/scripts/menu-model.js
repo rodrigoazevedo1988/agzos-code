@@ -12,7 +12,7 @@
  *  - dynamic: o menubar.js expande o item em vários (ex.: pastas recentes).
  *  - accel: texto do atalho; string ou { default, linux, win32, darwin }.
  *
- * ctx (montado pelo menubar.js): { hasEditor, hasWorkspace, openCount, recentFolders,
+ * ctx (montado pelo menubar.js): { hasEditor, hasWorkspace, isWorkspace, openCount, recentFolders,
  *   settings, sidebarVisible, panelVisible, statusBarVisible, platform }
  */
 
@@ -54,6 +54,7 @@ export const MENUS = [
       SEP,
       { id: 'file.openFile', label: 'Abrir Arquivo…', run: 'file.openFile' },
       { id: 'file.openFolder', label: 'Abrir Pasta…', accel: 'Ctrl+O', run: 'file.openFolder' },
+      { id: 'file.openWorkspace', label: 'Abrir Workspace a partir de Arquivo…', run: 'workspace.openFile' },
       {
         id: 'file.openRecent',
         label: 'Abrir Recente',
@@ -64,8 +65,8 @@ export const MENUS = [
         ],
       },
       SEP,
-      soon('file.addFolderToWorkspace', 'Adicionar Pasta ao Workspace…', 'Workspaces com várias pastas ainda não são suportados'),
-      soon('file.saveWorkspaceAs', 'Salvar Workspace Como…', 'Arquivos de workspace ainda não são suportados'),
+      { id: 'file.addFolderToWorkspace', label: 'Adicionar Pasta ao Workspace…', run: 'workspace.addFolder' },
+      { id: 'file.saveWorkspaceAs', label: 'Salvar Workspace Como…', run: 'workspace.saveAs', enabled: hasWorkspace },
       SEP,
       { id: 'file.save', label: 'Salvar', accel: 'Ctrl+S', run: 'file.save', enabled: hasEditor },
       { id: 'file.saveAs', label: 'Salvar Como…', accel: 'Ctrl+Shift+S', run: 'file.saveAs', enabled: hasEditor },
@@ -111,6 +112,7 @@ export const MENUS = [
       { id: 'file.revert', label: 'Reverter Arquivo', run: 'file.revert', enabled: (c) => !!c?.hasEditor && !c?.untitled },
       { id: 'file.closeEditor', label: 'Fechar Editor', accel: 'Ctrl+W', run: 'file.closeTab', enabled: hasEditor },
       { id: 'file.closeFolder', label: 'Fechar Pasta', run: 'file.closeFolder', enabled: hasWorkspace },
+      { id: 'file.closeWorkspace', label: 'Fechar Workspace', run: 'workspace.close', enabled: (c) => !!c?.isWorkspace },
       { id: 'file.closeWindow', label: 'Fechar Janela', run: 'window.close' },
       SEP,
       { id: 'file.exit', label: 'Sair', accel: 'Ctrl+Q', run: 'app.quit' },

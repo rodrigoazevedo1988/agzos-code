@@ -126,6 +126,8 @@ function createMainWindow() {
   const mainWindow = new BrowserWindow(winOpts);
   // Permissões de arquivo desta janela (descartadas quando ela fecha).
   windowGuards.register(mainWindow.webContents);
+  // Workspace sem título: pergunta antes de fechar a janela (ipc/workspace.js).
+  workspaces.attachWindow(mainWindow);
 
   // macOS: menu nativo na barra do sistema (a barra in-app fica escondida).
   // Windows/Linux: a barra de menus é a do renderer (menubar.js); sem menu
@@ -163,7 +165,9 @@ function buildAppMenu() {
     ...(isMac ? [{
       label: APP_NAME,
       submenu: [
-        { role: 'about' }, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+        // "Sobre" abre o modal do renderer (no tema escolhido), não o painel nativo.
+        { label: `Sobre o ${APP_NAME}`, click: () => sendToTarget('menu:about') },
+        { type: 'separator' }, { role: 'services' }, { type: 'separator' },
         { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
         quitItem,
       ],
@@ -243,15 +247,7 @@ function buildAppMenu() {
         { type: 'separator' },
         {
           label: 'Sobre o Agzos Code',
-          click: () => {
-            dialog.showMessageBox(targetWindow(), {
-              type: 'info',
-              title: 'Sobre',
-              message: `${APP_NAME}`,
-              detail: `Versão ${app.getVersion()}\nElectron ${process.versions.electron}\nNode ${process.versions.node}\n\nEditor próprio construído com Electron + Monaco.\n\n© 2026 Agzos`,
-              buttons: ['OK'],
-            });
-          },
+          click: () => sendToTarget('menu:about'),
         },
       ],
     },
@@ -300,7 +296,11 @@ const workspaces = require('./ipc/workspace').register(ipcMain, {
     settingsStore.save({ ...s, recentFolders: recent.slice(0, 10) });
   },
   clearRecentFolders: () => settingsStore.save({ ...settingsStore.load(), recentFolders: [] }),
+  // Workspaces (1.2.5): diálogos de arquivo de workspace, sessão restaurada ao reabrir o app.
+  dialog, getWindowFor: deps.getWindowFor, createWindow: () => createMainWindow(),
+  sessionFile: path.join(app.getPath('userData'), 'workspace-session.json'),
 });
+app.on('before-quit', () => workspaces.setQuitting(true));
 // Ctrl+Q / Arquivo › Sair: confirma antes (lib/quit-confirm.js). Fechar uma janela não pergunta.
 const { confirmQuit } = require('./lib/quit-confirm');
 const DIRTY_SCRIPT = `(() => { const f = window.AgzosState && window.AgzosState.files; if (!f) return 0;
@@ -429,6 +429,8 @@ require('./ipc/chat-history').register(ipcMain, {
   getRecentFolders: () => settingsStore.load().recentFolders || [],
 });
 require('./ipc/app-info').register(ipcMain, deps);
+// Central de Ajuda (1.2.5): docs .md de src/renderer/help, descobertos pelo nome do arquivo.
+require('./ipc/help').register(ipcMain);
 const updater = require('./updater').createUpdater({
   app,
   // Um aviso só, na janela focada (evita um confirm por janela).
