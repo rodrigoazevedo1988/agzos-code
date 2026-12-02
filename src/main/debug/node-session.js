@@ -51,6 +51,7 @@ function createNodeSession({
   let state = 'starting'; // starting | running | paused | terminated
   let terminated = false;
   let firstPause = true;
+  let pauseRequested = false; // Pausar pedido antes da pausa de entrada: não retoma sozinho
   let pausedFrames = []; // [{ callFrameId, … }]
   const scripts = new Map(); // scriptId → { url, path, sourceMapURL, map: Promise|null }
   const bpTable = new Map(breakpoints); // file → [bp]
@@ -282,12 +283,14 @@ function createNodeSession({
     }
     if (firstPause && (p.reason === 'Break on start' || p.reason === 'break-on-start')) {
       firstPause = false;
-      if (!stopOnEntry) {
+      if (!stopOnEntry && !pauseRequested) {
         await cdp.send('Debugger.resume').catch(() => {});
         return;
       }
     }
     firstPause = false;
+    const explicitPause = pauseRequested && p.reason === 'other' && !(p.hitBreakpoints && p.hitBreakpoints.length);
+    pauseRequested = false;
     pausedFrames = p.callFrames || [];
     const frames = [];
     for (let i = 0; i < pausedFrames.length; i++) {
@@ -302,7 +305,7 @@ function createNodeSession({
         })),
       });
     }
-    const reason = p.reason === 'exception' || p.reason === 'promiseRejection' ? 'exception'
+    const reason = explicitPause ? 'pause' : p.reason === 'exception' || p.reason === 'promiseRejection' ? 'exception'
       : (p.hitBreakpoints && p.hitBreakpoints.length) ? 'breakpoint'
         : p.reason === 'Break on start' ? 'entry' : p.reason === 'other' ? 'step' : p.reason;
     const exception = reason === 'exception' && p.data ? toVariable('exceção', p.data).value : null;
@@ -430,7 +433,7 @@ function createNodeSession({
     },
 
     continue: () => requireCdp().send('Debugger.resume'),
-    pause: () => requireCdp().send('Debugger.pause'),
+    pause: () => { pauseRequested = true; return requireCdp().send('Debugger.pause'); },
     stepOver: () => requireCdp().send('Debugger.stepOver'),
     stepInto: () => requireCdp().send('Debugger.stepInto', { breakOnAsyncCall: true }),
     stepOut: () => requireCdp().send('Debugger.stepOut'),
