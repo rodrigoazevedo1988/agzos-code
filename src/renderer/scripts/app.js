@@ -34,6 +34,7 @@ import { setupSnap } from './mods/snap.js';
 import { setupLive } from './mods/live.js';
 import { setupSnippets } from './snippets.js';
 import { setupRemote } from './remote.js';
+import { setupDebug } from './debug.js';
 import { lucideIcon } from './lucide.js';
 import { setupThemeManager, applyAppearance } from './theme-manager.js';
 import { perfLabel } from './labels.js';
@@ -126,7 +127,7 @@ async function boot() {
   } catch (e) {
     console.error('[Módulos] setupModulesHub falhou:', e);
   }
-  for (const [name, setup] of [['Vassoura', setupBroom], ['Cofre .env', setupEnvVault], ['Snippets', setupSnippets], ['SSH', setupSsh], ['Pasta remota', setupRemote], ['Git Slider', setupTimeline], ['Módulos de editor', setupEditorMods], ['Agzos Árvore', setupTree], ['Agzos Snap', setupSnap], ['Agzos Ao Vivo', setupLive]]) {
+  for (const [name, setup] of [['Vassoura', setupBroom], ['Cofre .env', setupEnvVault], ['Snippets', setupSnippets], ['SSH', setupSsh], ['Pasta remota', setupRemote], ['Git Slider', setupTimeline], ['Módulos de editor', setupEditorMods], ['Agzos Árvore', setupTree], ['Agzos Snap', setupSnap], ['Agzos Ao Vivo', setupLive], ['Executar e Depurar', () => { setupDebug().catch((e) => console.error('[Depurar] setup falhou:', e)); }]]) {
     try {
       setup();
     } catch (e) {
