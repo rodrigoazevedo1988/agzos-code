@@ -14,6 +14,8 @@ import { showDiff } from './diff-view.js';
 import * as editorApi from './editor.js';
 import { git, github, GitUiError } from './git-api.js';
 import { openGitDialog, confirmGit, isGitDialogOpen } from './git-dialog.js';
+import { createRepoPicker } from './github-repo-picker.js';
+import { repoDirName } from './github-repos-utils.js';
 import { setGitDecorations } from './git-decorations.js';
 
 const State = window.AgzosState;
@@ -34,6 +36,8 @@ const G = {
   busy: null, // texto da operação em andamento
   collapsed: { conflicts: false, staged: false, changes: false, history: false },
   message: '',
+  repoRoot: null, // workspace com várias pastas: pasta escolhida na lista de repositórios
+  repos: [], // [{ path, name, branch, count }] — pastas do workspace que são repositório
 };
 
 let deps = { switchSidebarView: null };
@@ -125,16 +129,25 @@ const STATUS_INFO = {
   '!': { label: 'Conflito', cls: 'conf' },
 };
 
-function cwd() { return State.workspaceRoot; }
+function workspaceFolders() {
+  return Array.isArray(State.workspaceFolders) ? State.workspaceFolders : [];
+}
+
+function cwd() {
+  // Workspace com várias pastas: o repositório escolhido na lista (padrão: a primeira pasta).
+  if (G.repoRoot && workspaceFolders().length > 1 && workspaceFolders().some((f) => f.path === G.repoRoot)) return G.repoRoot;
+  return State.workspaceRoot;
+}
 
 function absPath(rel) {
   const st = G.status;
   if (!st?.root) return null;
+  const base = cwd();
   // Pasta remota (ssh://): sempre '/'.
-  const sep = State.platform === 'win32' && !String(State.workspaceRoot || '').startsWith('ssh://') ? '\\' : '/';
+  const sep = State.platform === 'win32' && !String(base || '').startsWith('ssh://') ? '\\' : '/';
   const prefix = st.prefix || '';
-  if (prefix && rel.startsWith(prefix) && State.workspaceRoot) {
-    return State.workspaceRoot.replace(/[\\/]+$/, '') + sep + rel.slice(prefix.length).split('/').join(sep);
+  if (prefix && rel.startsWith(prefix) && base) {
+    return base.replace(/[\\/]+$/, '') + sep + rel.slice(prefix.length).split('/').join(sep);
   }
   return st.root.replace(/[\\/]+$/, '') + '/' + rel;
 }
@@ -214,6 +227,8 @@ export function setupGitPanel({ switchSidebarView } = {}) {
 
   window.addEventListener('agzos:workspace-changed', () => {
     G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null;
+    if (!workspaceFolders().some((f) => f.path === G.repoRoot)) G.repoRoot = null;
+    if (workspaceFolders().length < 2) G.repos = [];
     refreshGit({ log: true });
   });
   window.addEventListener('agzos:file-saved', () => refreshGit());
@@ -244,6 +259,8 @@ function buildSkeleton(host) {
   const root = h('div', 'git-view');
   root.dataset.state = 'loading';
 
+  const repos = h('div', 'git-repos');
+  repos.hidden = true;
   const header = h('div', 'git-head');
   const compose = h('div', 'git-compose');
   const textarea = h('textarea', 'git-message');
@@ -277,9 +294,9 @@ function buildSkeleton(host) {
   const lists = h('div', 'git-lists');
   const empty = h('div', 'git-empty');
 
-  root.append(header, compose, lists, empty);
+  root.append(repos, header, compose, lists, empty);
   host.append(root);
-  return { root, header, compose, textarea, commitBtn, pushBtn, lists, empty };
+  return { root, repos, header, compose, textarea, commitBtn, pushBtn, lists, empty };
 }
 
 function autoGrow(t) {
@@ -323,6 +340,7 @@ async function doRefresh({ log }) {
   if (!G.available || !G.available.ok) {
     try { G.available = await git.available(); } catch (e) { G.available = { ok: false, message: e.message }; }
   }
+  if (G.available.ok) await refreshRepos();
   const root = cwd();
   if (!G.available.ok) {
     setView('nogit');
@@ -377,8 +395,56 @@ function setView(v) {
 /* --------------------------------------------------------------------------
    Render
    -------------------------------------------------------------------------- */
+/**
+ * Workspace com várias pastas: status de cada pasta, para a lista de repositórios.
+ * Se a pasta atual não é repositório e outra é, passa para a primeira que é.
+ */
+async function refreshRepos() {
+  const folders = workspaceFolders();
+  if (folders.length < 2) { G.repos = []; return; }
+  const results = await Promise.all(folders.map(async (f) => {
+    try { return { f, st: await git.status(f.path) }; } catch { return { f, st: null }; }
+  }));
+  G.repos = results.filter((r) => r.st && !r.st.notRepo).map(({ f, st }) => ({
+    path: f.path,
+    name: f.name || f.path.split(/[\\/]/).filter(Boolean).pop() || f.path,
+    branch: st.branch || (st.oid ? st.oid.slice(0, 7) : ''),
+    count: st.count || 0,
+  }));
+  const current = cwd();
+  if (G.repos.length && !G.repos.some((r) => r.path === current)) G.repoRoot = G.repos[0].path;
+}
+
+function selectRepo(p) {
+  if (p === cwd()) return;
+  G.repoRoot = p;
+  G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null;
+  refreshGit({ log: true });
+}
+
+function renderRepos() {
+  const host = els.repos;
+  host.replaceChildren();
+  host.hidden = G.repos.length < 2;
+  if (host.hidden) return;
+  host.append(h('div', 'git-repos-title', 'REPOSITÓRIOS'));
+  const current = cwd();
+  for (const r of G.repos) {
+    const btn = h('button', `git-repo${r.path === current ? ' active' : ''}`);
+    btn.type = 'button';
+    btn.dataset.path = r.path;
+    btn.title = r.path;
+    btn.setAttribute('aria-pressed', String(r.path === current));
+    btn.append(icon('git-branch', 13, 2), h('span', 'git-repo-name', r.name), h('span', 'git-repo-branch', r.branch));
+    if (r.count) btn.append(h('span', 'git-repo-count', String(r.count)));
+    btn.addEventListener('click', () => selectRepo(r.path));
+    host.append(btn);
+  }
+}
+
 function render() {
   if (!els) return;
+  renderRepos();
   renderHeader();
   const repo = G.view === 'repo';
   els.compose.hidden = !repo;
@@ -1173,22 +1239,66 @@ export async function openCloneDialog({ url = '' } = {}) {
   }
   let list = { accounts: [] };
   try { list = await loadAccounts(); } catch { /* sem contas */ }
+  const hasAccounts = list.accounts.length > 0;
+  const firstAccount = list.accounts.some((a) => a.id === list.defaultAccountId) ? list.defaultAccountId : list.accounts[0]?.id;
   const requestId = `clone-${Date.now()}`;
+  let picker = null;
+  let dialogEl = null;
+  const noAccountHint = h('span');
+  if (!hasAccounts) {
+    const link = h('a', null, 'Conecte uma conta GitHub');
+    link.href = '#';
+    link.addEventListener('click', (e) => { e.preventDefault(); openGitSettingsFromDialog(); });
+    noAccountHint.append(link, ' para escolher entre os seus repositórios (privados e públicos) sem copiar a URL.');
+  }
+  function openGitSettingsFromDialog() {
+    dialogEl?.querySelector('.git-dialog-actions .git-btn-ghost')?.click();
+    import('./settings-modal.js').then((m) => m.openSettingsModal('git')).catch(() => {});
+  }
   const result = await openGitDialog({
     id: 'git-clone-dialog',
     title: 'Clonar repositório',
     icon: 'git-fork',
     submitLabel: 'Clonar',
     fields: [
-      { name: 'url', label: 'URL do repositório', value: url, placeholder: 'https://github.com/org/repo.git', required: true, autofocus: true },
+      ...(hasAccounts ? [{ name: 'account', label: 'Conta GitHub', type: 'select', value: firstAccount, options: accountOptions(list) }] : []),
+      {
+        name: 'url',
+        label: hasAccounts ? 'URL do repositório (escolha na lista ou cole)' : 'URL do repositório',
+        value: url,
+        placeholder: 'https://github.com/org/repo.git',
+        required: true,
+        autofocus: !hasAccounts || !!url,
+        hint: hasAccounts ? null : noAccountHint,
+      },
       { name: 'parent', label: 'Pasta de destino', type: 'folder', value: lastCloneParent || '', placeholder: 'Escolha onde salvar…', required: true, pickLabel: 'Escolher…' },
-      ...(list.accounts.length ? [{ name: 'account', label: 'Conta GitHub (repositórios privados)', type: 'select', value: '', options: accountOptions(list, { allowNone: true, noneLabel: 'Automática' }) }] : []),
     ],
+    onOpen: (ctl) => {
+      dialogEl = ctl.field('url').closest('.git-dialog');
+      if (!hasAccounts) return;
+      dialogEl.classList.add('has-repo-picker');
+      picker = createRepoPicker({
+        onPick: (repo) => {
+          const input = ctl.field('url');
+          input.value = repo.cloneUrl;
+          input.dispatchEvent(new Event('input'));
+        },
+        onActivate: () => {
+          if (ctl.field('parent').value) dialogEl.requestSubmit();
+          else ctl.field('parent').closest('.git-folder')?.querySelector('button')?.click();
+        },
+        onOpenSettings: openGitSettingsFromDialog,
+      });
+      ctl.field('account').closest('.git-field').after(picker.el);
+      picker.load(ctl.field('account').value);
+      if (!url) setTimeout(() => picker?.focus(), 60);
+    },
     onFieldChange: (name, value, ctl) => {
+      if (name === 'account') { picker?.load(value); return; }
       if (name === 'url' || name === 'parent') {
         const u = ctl.field('url').value.trim();
         const p = ctl.field('parent').value;
-        const repo = u ? u.replace(/[\\/]+$/, '').replace(/\.git$/i, '').split(/[\\/:]/).pop() : '';
+        const repo = repoDirName(u);
         ctl.setProgress(null, '');
         ctl.field('parent').closest('.git-field').querySelector('.git-field-hint')?.remove();
         if (p && repo) {
@@ -1205,8 +1315,11 @@ export async function openCloneDialog({ url = '' } = {}) {
         if (p.requestId !== requestId) return;
         ctl.setProgress(p.percent ?? null, p.text || '');
       };
+      // Conta explícita só para repositório da lista dela; URL colada segue a
+      // escolha automática (dono do repositório ou conta padrão).
+      const accountId = account && picker?.findByUrl(u) ? account : undefined;
       try {
-        return await git.clone(u.trim(), parent, { accountId: account || undefined, requestId });
+        return await git.clone(u.trim(), parent, { accountId, requestId });
       } finally {
         progressListener = null;
       }

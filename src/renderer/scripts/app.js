@@ -21,6 +21,7 @@ import {
 } from './terminal.js';
 import { setupAiDock } from './ai-dock.js';
 import { openWorkspace, refreshTree, collapseAllFolders } from './file-tree.js';
+import { setupWorkspaces, restoreSession } from './workspaces.js';
 import { setupGitPanel } from './git-panel.js';
 import { setupModulesHub } from './modules-hub.js';
 import { setupBroom } from './broom.js';
@@ -33,6 +34,7 @@ import { setupSnap } from './mods/snap.js';
 import { setupLive } from './mods/live.js';
 import { setupSnippets } from './snippets.js';
 import { setupRemote } from './remote.js';
+import { setupDebug } from './debug.js';
 import { lucideIcon } from './lucide.js';
 import { setupThemeManager, applyAppearance } from './theme-manager.js';
 import { perfLabel } from './labels.js';
@@ -96,6 +98,7 @@ async function boot() {
   // 7) Setup command palette + comandos da barra de menus
   setupCommandPalette();
   setupMenuActions();
+  setupWorkspaces(); // Workspaces com várias pastas (comandos + menu de contexto da raiz)
   // Barra de menus in-app: Windows/Linux. macOS usa o menu nativo do sistema.
   try {
     setupMenubar({ visible: info.platform !== 'darwin' });
@@ -124,7 +127,7 @@ async function boot() {
   } catch (e) {
     console.error('[Módulos] setupModulesHub falhou:', e);
   }
-  for (const [name, setup] of [['Vassoura', setupBroom], ['Cofre .env', setupEnvVault], ['Snippets', setupSnippets], ['SSH', setupSsh], ['Pasta remota', setupRemote], ['Git Slider', setupTimeline], ['Módulos de editor', setupEditorMods], ['Agzos Árvore', setupTree], ['Agzos Snap', setupSnap], ['Agzos Ao Vivo', setupLive]]) {
+  for (const [name, setup] of [['Vassoura', setupBroom], ['Cofre .env', setupEnvVault], ['Snippets', setupSnippets], ['SSH', setupSsh], ['Pasta remota', setupRemote], ['Git Slider', setupTimeline], ['Módulos de editor', setupEditorMods], ['Agzos Árvore', setupTree], ['Agzos Snap', setupSnap], ['Agzos Ao Vivo', setupLive], ['Executar e Depurar', () => { setupDebug().catch((e) => console.error('[Depurar] setup falhou:', e)); }]]) {
     try {
       setup();
     } catch (e) {
@@ -189,6 +192,7 @@ async function boot() {
     else if (channel === 'menu:toggle-sidebar') document.body.classList.toggle('sidebar-hidden');
     else if (channel === 'menu:check-updates') window.agzos.update.check();
     else if (channel === 'menu:open-settings') openSettingsModal();
+    else if (channel === 'menu:about') import('./about-modal.js').then((m) => m.showAbout());
   });
 
   window.agzos.update.onNotice(async (notice) => {
@@ -247,6 +251,9 @@ async function boot() {
   } else if (!State.settings.onboardingCompleted && !State.settings.onboardingSkipped) {
     setTimeout(() => startOnboarding(), 400);
   }
+
+  // Reabre as pastas que esta janela tinha na sessão anterior (workspace-session.json no main).
+  restoreSession().catch((e) => console.warn('[Workspaces] restaurar sessão:', e));
 
   console.log(`[Agzos Code] v${info.version} • Electron ${info.electron} • ${info.platform}/${info.arch}`);
   updateStatusAI();

@@ -40,6 +40,7 @@ function buildContext() {
     hasEditor: !!State.activePath,
     untitled: typeof State.activePath === 'string' && State.activePath.startsWith('untitled:'),
     hasWorkspace: !!State.workspaceRoot,
+    isWorkspace: !!State.isWorkspace, // workspace com várias pastas ou aberto de arquivo
     openCount: State.files?.size || 0,
     recentFolders: Array.isArray(State.settings?.recentFolders) ? State.settings.recentFolders : [],
     settings: State.settings || {},
@@ -54,6 +55,12 @@ function basename(p) {
   return String(p).split(/[\\/]/).filter(Boolean).pop() || p;
 }
 
+/** Recente que é arquivo de workspace aparece como "Loja (Workspace)". */
+function recentLabel(p) {
+  const m = /^(.*)\.(agzos|code)-workspace$/i.exec(basename(p));
+  return m && !String(p).startsWith('ssh://') ? `${m[1]} (Workspace)` : basename(p);
+}
+
 /** Expande itens dinâmicos (pastas recentes) em itens concretos. */
 function expand(items, ctx) {
   const out = [];
@@ -63,7 +70,7 @@ function expand(items, ctx) {
         out.push({ id: `${item.id}.empty`, label: 'Nenhuma pasta recente', disabled: true });
       } else {
         ctx.recentFolders.slice(0, 10).forEach((folder, i) => out.push({
-          id: `${item.id}.${i}`, label: basename(folder), detail: folder, run: item.run, args: [folder],
+          id: `${item.id}.${i}`, label: recentLabel(folder), detail: folder, run: item.run, args: [folder],
         }));
       }
       continue;
