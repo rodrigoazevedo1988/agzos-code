@@ -115,7 +115,7 @@ export function openGitDialog({
           pick.type = 'button';
           pick.addEventListener('click', async () => {
             const p = await window.agzos.dialog.openFolder();
-            if (p) { input.value = p; input.dispatchEvent(new Event('input')); }
+            if (p) { input.value = p; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); }
           });
           wrap.append(input, pick);
           row.append(wrap);
