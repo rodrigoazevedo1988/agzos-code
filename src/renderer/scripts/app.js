@@ -20,7 +20,7 @@ import {
   createTerminal, splitTerminal, focusNextTerminal,
 } from './terminal.js';
 import { setupAiDock } from './ai-dock.js';
-import { openWorkspace, refreshTree, collapseAllFolders } from './file-tree.js';
+import { openWorkspace, refreshTree, collapseAllFolders, expandAllFolders } from './file-tree.js';
 import { setupWorkspaces, restoreSession } from './workspaces.js';
 import { setupGitPanel } from './git-panel.js';
 import { setupModulesHub } from './modules-hub.js';
@@ -156,6 +156,7 @@ async function boot() {
   // 12) Botões do header da sidebar
   document.getElementById('btn-refresh-explorer').addEventListener('click', () => { refreshTree(false); invalidateQuickOpenCache(); });
   document.getElementById('btn-collapse-folders').addEventListener('click', collapseAllFolders);
+  document.getElementById('btn-expand-folders')?.addEventListener('click', () => { expandAllFolders(); });
   document.getElementById('btn-open-folder-2').addEventListener('click', openFolderDialog);
   document.getElementById('btn-new-file').addEventListener('click', newFileInRoot);
   document.getElementById('btn-new-folder').addEventListener('click', newFolderInRoot);
@@ -274,6 +275,7 @@ function hydrateLucideIcons() {
     'btn-new-folder': 'folder-plus',
     'btn-refresh-explorer': 'refresh-cw',
     'btn-collapse-folders': 'copy-minus',
+    'btn-expand-folders': 'list-tree',
     'btn-pos-terminal': 'panel-right',
     'btn-maximize-bottom': 'maximize-2',
     'btn-close-bottom': 'x',
