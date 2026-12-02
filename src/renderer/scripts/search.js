@@ -4,6 +4,7 @@
  */
 
 import { openFile } from './editor.js';
+import { workspaceRelative } from './workspace-utils.js';
 
 const State = window.AgzosState;
 const MAX_HITS = 200;
@@ -34,35 +35,11 @@ async function runSearch(query, resultsHost) {
     return;
   }
   const hits = [];
-  // Pasta remota: a busca roda no host (rg --json ou grep -rIn) — ipc/fs.js fs:searchText.
-  if (String(State.workspaceRoot).startsWith('ssh://')) {
-    resultsHost.innerHTML = '<p class="hint">Buscando no host…</p>';
-    try {
-      const res = await window.agzos.fs.searchText(State.workspaceRoot, query, { max: MAX_HITS });
-      hits.push(...(res?.hits || []));
-    } catch (e) {
-      resultsHost.innerHTML = '';
-      const p = document.createElement('p');
-      p.className = 'hint';
-      p.textContent = `Falha na busca remota: ${e.message}`;
-      resultsHost.appendChild(p);
-      return;
-    }
-    resultsHost.innerHTML = '';
-  } else await walk(State.workspaceRoot, async (filePath, stat) => {
-    if (stat.size > MAX_FILE_SIZE || stat.isDirectory) return;
-    if (!isTexty(filePath)) return;
-    try {
-      const { content } = await window.agzos.fs.readFile(filePath);
-      const lines = content.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].includes(query)) {
-          hits.push({ file: filePath, line: i + 1, text: lines[i].trim().slice(0, 200) });
-          if (hits.length >= MAX_HITS) return;
-        }
-      }
-    } catch {}
-  });
+  // Workspace com várias pastas: busca em todas, na ordem do workspace.
+  for (const root of searchRoots()) {
+    if (hits.length >= MAX_HITS) break;
+    if (!(await searchRoot(root, query, hits, resultsHost))) return;
+  }
 
   if (hits.length === 0) {
     resultsHost.innerHTML = '<p class="hint">Nenhum resultado.</p>';
@@ -93,6 +70,43 @@ async function runSearch(query, resultsHost) {
   }
 }
 
+/** Busca numa pasta do workspace e acumula em `hits`. → false se falhou (mensagem já exibida). */
+async function searchRoot(root, query, hits, resultsHost) {
+  // Pasta remota: a busca roda no host (rg --json ou grep -rIn) — ipc/fs.js fs:searchText.
+  if (String(root).startsWith('ssh://')) {
+    resultsHost.innerHTML = '<p class="hint">Buscando no host…</p>';
+    try {
+      const res = await window.agzos.fs.searchText(root, query, { max: MAX_HITS - hits.length });
+      hits.push(...(res?.hits || []));
+    } catch (e) {
+      resultsHost.innerHTML = '';
+      const p = document.createElement('p');
+      p.className = 'hint';
+      p.textContent = `Falha na busca remota: ${e.message}`;
+      resultsHost.appendChild(p);
+      return false;
+    }
+    resultsHost.innerHTML = '';
+    return true;
+  }
+  await walk(root, async (filePath, stat) => {
+    if (hits.length >= MAX_HITS) return;
+    if (stat.size > MAX_FILE_SIZE || stat.isDirectory) return;
+    if (!isTexty(filePath)) return;
+    try {
+      const { content } = await window.agzos.fs.readFile(filePath);
+      const lines = content.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes(query)) {
+          hits.push({ file: filePath, line: i + 1, text: lines[i].trim().slice(0, 200) });
+          if (hits.length >= MAX_HITS) return;
+        }
+      }
+    } catch {}
+  });
+  return true;
+}
+
 async function walk(dir, onFile, depth = 0) {
   if (depth > 8) return;
   let entries;
@@ -116,7 +130,17 @@ function isTexty(p) {
   return textExts.has(ext);
 }
 
+function searchRoots() {
+  const folders = Array.isArray(State.workspaceFolders) && State.workspaceFolders.length
+    ? State.workspaceFolders.map((f) => f.path)
+    : [State.workspaceRoot];
+  return folders.filter(Boolean);
+}
+
 function shortPath(p) {
   if (!State.workspaceRoot) return p;
+  if (Array.isArray(State.workspaceFolders) && State.workspaceFolders.length > 1) {
+    return workspaceRelative(State.workspaceFolders, p, { caseInsensitive: State.platform === 'win32' });
+  }
   return p.startsWith(State.workspaceRoot) ? p.slice(State.workspaceRoot.length).replace(/^[\\/]/, '') : p;
 }

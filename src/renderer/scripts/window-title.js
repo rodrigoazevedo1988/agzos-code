@@ -13,8 +13,9 @@ function baseName(p) {
 }
 
 /** Função pura (testável): monta o título a partir da pasta e do arquivo ativo. */
-export function formatWindowTitle({ folder, file, remoteHost } = {}) {
-  const project = folder ? baseName(folder) + (remoteHost ? ` [SSH: ${remoteHost}]` : '') : '';
+export function formatWindowTitle({ folder, file, remoteHost, workspace } = {}) {
+  // workspace: rótulo do workspace com várias pastas ("Loja (Workspace)"), no lugar da pasta.
+  const project = workspace || (folder ? baseName(folder) + (remoteHost ? ` [SSH: ${remoteHost}]` : '') : '');
   const name = file ? baseName(file) : '';
   if (project && name) return `${project} › ${name} — ${APP}`;
   if (project) return `${project} — ${APP}`;
@@ -28,5 +29,6 @@ export function updateWindowTitle() {
     folder: State.workspaceRoot,
     file: State.activePath,
     remoteHost: State.remoteHost || null,
+    workspace: State.workspaceLabel || null,
   });
 }

@@ -126,6 +126,8 @@ function createMainWindow() {
   const mainWindow = new BrowserWindow(winOpts);
   // Permissões de arquivo desta janela (descartadas quando ela fecha).
   windowGuards.register(mainWindow.webContents);
+  // Workspace sem título: pergunta antes de fechar a janela (ipc/workspace.js).
+  workspaces.attachWindow(mainWindow);
 
   // macOS: menu nativo na barra do sistema (a barra in-app fica escondida).
   // Windows/Linux: a barra de menus é a do renderer (menubar.js); sem menu
@@ -300,7 +302,11 @@ const workspaces = require('./ipc/workspace').register(ipcMain, {
     settingsStore.save({ ...s, recentFolders: recent.slice(0, 10) });
   },
   clearRecentFolders: () => settingsStore.save({ ...settingsStore.load(), recentFolders: [] }),
+  // Workspaces (1.2.5): diálogos de arquivo de workspace, sessão restaurada ao reabrir o app.
+  dialog, getWindowFor: deps.getWindowFor, createWindow: () => createMainWindow(),
+  sessionFile: path.join(app.getPath('userData'), 'workspace-session.json'),
 });
+app.on('before-quit', () => workspaces.setQuitting(true));
 // Ctrl+Q / Arquivo › Sair: confirma antes (lib/quit-confirm.js). Fechar uma janela não pergunta.
 const { confirmQuit } = require('./lib/quit-confirm');
 const DIRTY_SCRIPT = `(() => { const f = window.AgzosState && window.AgzosState.files; if (!f) return 0;

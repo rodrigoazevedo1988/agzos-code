@@ -352,6 +352,15 @@ contextBridge.exposeInMainWorld('agzos', {
     open: (p) => ipcRenderer.invoke('workspace:open', p),
     close: () => ipcRenderer.invoke('workspace:close'),
     clearRecent: () => ipcRenderer.invoke('workspace:clearRecent'),
+    // Workspaces com várias pastas (1.2.5)
+    state: () => ipcRenderer.invoke('workspace:state'),
+    addFolder: (p) => ipcRenderer.invoke('workspace:addFolder', p),
+    removeFolder: (p) => ipcRenderer.invoke('workspace:removeFolder', p),
+    moveFolder: (p, delta) => ipcRenderer.invoke('workspace:moveFolder', p, delta),
+    openFile: (p) => ipcRenderer.invoke('workspace:openFile', p),
+    saveAs: () => ipcRenderer.invoke('workspace:saveAs'),
+    confirmClose: () => ipcRenderer.invoke('workspace:confirmClose'),
+    restore: () => ipcRenderer.invoke('workspace:restore'),
   },
 
   // Janela atual (barra de menus in-app)
