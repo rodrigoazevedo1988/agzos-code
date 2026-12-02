@@ -424,6 +424,9 @@ const liveServers = require('./ipc/live').register(ipcMain, {
   ...modulesDeps,
   openExternal: (url) => openExternalSafe(shell, url),
 });
+// Executar e Depurar (1.2.5): inspector do Node (CDP) e execução de programas; config do
+// launch.json da pasta da janela, com confiança por arquivo (ipc/debug.js).
+const debugSessions = require('./ipc/debug').register(ipcMain, { ...modulesDeps });
 require('./ipc/chat-history').register(ipcMain, {
   ...deps, BrowserWindow, attachments: chatAttachments,
   getRecentFolders: () => settingsStore.load().recentFolders || [],
@@ -489,6 +492,7 @@ app.on('window-all-closed', () => {
   agentSessions.cancelAll();
   modulesWorker.dispose();
   liveServers.stopAll().catch(() => {});
+  debugSessions.stopAll().catch(() => {});
   remoteManager.disposeAll();
   // Encerra shells abertos
   require('./ipc/term').killAll();

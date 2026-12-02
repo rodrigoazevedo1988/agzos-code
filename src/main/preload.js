@@ -264,6 +264,28 @@ contextBridge.exposeInMainWorld('agzos', {
     },
   },
 
+  // Executar e Depurar (ipc/debug.js): sessão por janela; onEvent(cb({ sessionId, type, … })).
+  debug: {
+    configs: () => ipcRenderer.invoke('debug:configs'),
+    start: (req) => ipcRenderer.invoke('debug:start', req),
+    trust: (payload) => ipcRenderer.invoke('debug:trust', payload),
+    stop: () => ipcRenderer.invoke('debug:stop'),
+    command: (cmd) => ipcRenderer.invoke('debug:command', cmd),
+    setBreakpoints: (file, list) => ipcRenderer.invoke('debug:setBreakpoints', file, list),
+    setExceptionMode: (mode) => ipcRenderer.invoke('debug:setExceptionMode', mode),
+    variables: (objectId) => ipcRenderer.invoke('debug:variables', objectId),
+    evaluate: (expr, opts) => ipcRenderer.invoke('debug:evaluate', expr, opts),
+    completions: (text, opts) => ipcRenderer.invoke('debug:completions', text, opts),
+    detect: () => ipcRenderer.invoke('debug:detect'),
+    loadBreakpoints: () => ipcRenderer.invoke('debug:loadBreakpoints'),
+    saveBreakpoints: (list) => ipcRenderer.invoke('debug:saveBreakpoints', list),
+    onEvent: (cb) => {
+      const handler = (_e, payload) => cb(payload);
+      ipcRenderer.on('debug:event', handler);
+      return () => ipcRenderer.removeListener('debug:event', handler);
+    },
+  },
+
   // Módulos nativos — Snippets (ipc/snippets.js). Nenhum canal recebe caminho de arquivo.
   snippets: {
     list: (...args) => ipcRenderer.invoke('snippets:list', ...args),
