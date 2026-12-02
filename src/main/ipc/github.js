@@ -8,6 +8,7 @@ const { getStatus } = require('../git/status');
 const { GitError } = require('../git/run');
 const { createAccountsService, normalizeRemote, parseGithubRemote } = require('../github/accounts');
 const { createGitHubApi, apiBase } = require('../github/api');
+const { createReposService } = require('../github/repos');
 const { wrap, identityFor } = require('./git');
 const { guardResolver } = require('../lib/window-guards');
 
@@ -35,14 +36,17 @@ function register(ipcMain, { guard, guardFor, settingsStore, store, app, fetchIm
     return { remote, remoteKey: r.remoteKey, github: r.github, account: r.account };
   }
 
+  const repos = createReposService({ apiFor, getAccount: (id) => accounts.get(id) });
+
   const publicAccount = (a) => (a ? { id: a.id, login: a.login, name: a.name, avatarData: a.avatarData || null } : null);
 
   ipcMain.handle('github:accounts', wrap(() => accounts.list()));
   ipcMain.handle('github:addPat', wrap(async (_e, token) => {
     const account = await accounts.addToken(String(token || ''));
+    repos.invalidate(account?.id);
     return { account, ...(await accounts.list()) };
   }));
-  ipcMain.handle('github:remove', wrap((_e, id) => accounts.remove(String(id))));
+  ipcMain.handle('github:remove', wrap((_e, id) => { repos.invalidate(String(id)); return accounts.remove(String(id)); }));
   ipcMain.handle('github:setDefault', wrap((_e, id) => accounts.setDefault(String(id))));
 
   ipcMain.handle('github:accountForCwd', wrap(async (e, cwd) => {
@@ -59,6 +63,12 @@ function register(ipcMain, { guard, guardFor, settingsStore, store, app, fetchIm
     if (!ctx.remoteKey) throw new GitError('Este repositório não tem remote do GitHub.', { kind: 'no-remote' });
     return accounts.assign(ctx.remoteKey, accountId == null ? null : String(accountId));
   }));
+
+  /**
+   * Todos os repositórios acessíveis pela conta (todas as páginas). Cache de
+   * 5 min por conta; options.force ignora o cache. Nada de token na resposta.
+   */
+  ipcMain.handle('github:repos', wrap((_e, accountId, options = {}) => repos.list(String(accountId || ''), { force: !!options?.force })));
 
   ipcMain.handle('github:orgs', wrap(async (_e, accountId) => {
     const account = accounts.get(String(accountId));
