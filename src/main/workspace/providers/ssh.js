@@ -14,6 +14,12 @@
  * Na escrita/remoção/rename o alvo é o caminho com os links seguidos, então um
  * link que aponta para fora é recusado. Sem raiz deste host na janela, não há
  * contenção (o guard da janela já nega tudo; workspace:open usa statRaw).
+ *
+ * Desempenho (1.2.5): em consultas sem efeito colateral (readDir, stat) a checagem
+ * de contenção (realpath) vai em paralelo com a operação; o resultado só sai se a
+ * contenção passar. readDir usa os attrs que o READDIR já traz (sem stat por entrada); só
+ * links são resolvidos, em paralelo limitado. readFileInfo abre o arquivo uma vez
+ * (open + fstat + read) em vez de stat + sniff + readFile.
  */
 
 const path = require('path');
@@ -39,6 +45,24 @@ function accessDenied(uri) {
 }
 
 const withinPosix = (root, p) => root === '/' || p === root || p.startsWith(`${root}/`);
+
+/** Requisições SFTP simultâneas por operação (mesma sessão; o host processa em fila). */
+const SFTP_PARALLEL = 8;
+const SNIFF_BYTES = 8192;
+
+/** map com no máximo `limit` promessas ao mesmo tempo (ordem preservada). */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 
 function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
   const toPath = (uri) => {
@@ -111,6 +135,37 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
     await confine(s, p);
     return raw(s, method, p, ...args);
   };
+  /**
+   * Consulta sem efeito colateral (stat, readdir) com a contenção em paralelo: uma
+   * ida a menos. O resultado só é devolvido se a contenção passar; erro de
+   * contenção tem prioridade.
+   */
+  const readCall = async (s, p, op) => {
+    const [c, r] = await Promise.allSettled([confine(s, p), op()]);
+    if (c.status === 'rejected') throw c.reason;
+    if (r.status === 'rejected') throw r.reason;
+    return r.value;
+  };
+  const closeQuietly = (s, handle) => { try { s.close(handle, () => {}); } catch { /* sessão caiu */ } };
+  const readAt = (s, handle, buf, off, len, pos) => new Promise((resolve, reject) => {
+    s.read(handle, buf, off, len, pos, (err, n) => {
+      if (err) return err.code === 1 ? resolve(0) : reject(err); // 1 = EOF
+      resolve(n);
+    });
+  });
+  async function readRange(s, handle, len, p) {
+    const buf = Buffer.allocUnsafe(len); // devolve só o trecho lido (subarray)
+    let pos = 0;
+    while (pos < len) {
+      let n;
+      try { n = await readAt(s, handle, buf, pos, len - pos, pos); } catch (err) { throw sftpError(err, toUri(p)); }
+      if (!n) break;
+      pos += n;
+    }
+    if (pos === len) return buf;
+    // Leitura curta (arquivo especial/encolheu): copia para não reter o buffer grande.
+    return pos < len / 2 ? Buffer.from(buf.subarray(0, pos)) : buf.subarray(0, pos);
+  }
   const statOf = (attrs) => ({
     isDirectory: attrs.isDirectory(),
     isFile: attrs.isFile(),
@@ -126,23 +181,62 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
     ownerId,
 
     async readDir(uri) {
-      const list = await call('readdir', uri);
+      const s = await sftp();
       const base = toPath(uri);
-      const out = [];
-      for (const e of list) {
+      const list = await readCall(s, base, () => raw(s, 'readdir', base));
+      // Tipo vem nos attrs do READDIR; só links pedem um STAT (tipo do alvo), em paralelo.
+      // Sem contenção aqui: é só o tipo para desenhar; abrir/ler o link passa pela contenção.
+      return mapLimit(list, SFTP_PARALLEL, async (e) => {
         const full = path.posix.join(base, e.filename);
         let st = statOf(e.attrs);
-        if (st.isSymbolicLink) {
-          try { st = await provider.stat(toUri(full)); } catch { /* link quebrado: fica como arquivo */ }
+        const isLink = st.isSymbolicLink;
+        if (isLink) {
+          try { st = statOf(await raw(s, 'stat', full)); } catch { /* link quebrado: fica como arquivo */ }
         }
-        out.push({ name: e.filename, path: toUri(full), isDirectory: st.isDirectory, isFile: st.isFile || (!st.isDirectory) });
+        return {
+          name: e.filename, path: toUri(full), isDirectory: st.isDirectory, isFile: st.isFile || (!st.isDirectory),
+          ...(isLink ? { isLink: true } : {}),
+        };
+      });
+    },
+
+    /**
+     * Lê o arquivo numa passada só: contenção → open → fstat → read (close sem esperar).
+     * O open espera a contenção: abrir um FIFO/dispositivo fora da raiz travaria a sessão.
+     * maxBytes: acima disso não lê o conteúdo ({ tooLarge: true }); com sniff, lê
+     * só os primeiros 8 KB para saber se é binário. sniff: { binary } pelo byte NUL.
+     * → { size, mtime, buffer?, binary?, tooLarge? }
+     */
+    async readFileInfo(uri, { maxBytes = Infinity, sniff = false } = {}) {
+      const s = await sftp();
+      const p = toPath(uri);
+      await confine(s, p);
+      const handle = await raw(s, 'open', p, 'r');
+      try {
+        let attrs;
+        try { attrs = await new Promise((resolve, reject) => s.fstat(handle, (err, a) => (err ? reject(err) : resolve(a)))); } catch {
+          attrs = await raw(s, 'stat', p); // servidores sem FSTAT
+        }
+        const st = statOf(attrs);
+        if (st.isDirectory) throw Object.assign(new Error(`É uma pasta: ${uri}`), { code: 'EISDIR', path: uri });
+        const info = { size: st.size, mtime: st.mtime };
+        if (st.size > maxBytes) {
+          info.tooLarge = true;
+          if (sniff) info.binary = (await readRange(s, handle, SNIFF_BYTES, p)).includes(0);
+          return info;
+        }
+        // size 0 pode ser arquivo especial (/proc…): lê até o EOF, com teto de maxBytes/5 MB.
+        info.buffer = await readRange(s, handle, st.size || Math.min(maxBytes, 5 * 1024 * 1024), p);
+        if (sniff) info.binary = info.buffer.subarray(0, SNIFF_BYTES).includes(0);
+        return info;
+      } finally {
+        closeQuietly(s, handle); // sem esperar a resposta: uma ida a menos
       }
-      return out;
     },
 
     async readFile(uri, enc) {
-      const buf = await call('readFile', uri);
-      return enc ? buf.toString(enc) : buf;
+      const { buffer } = await provider.readFileInfo(uri);
+      return enc ? buffer.toString(enc) : buffer;
     },
 
     readBinary(uri) {
@@ -161,7 +255,9 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
     },
 
     async stat(uri) {
-      return statOf(await call('stat', uri));
+      const s = await sftp();
+      const p = toPath(uri);
+      return statOf(await readCall(s, p, () => raw(s, 'stat', p)));
     },
 
     /** stat sem contenção: só para workspace:open (a pasta nova ainda não é raiz). */

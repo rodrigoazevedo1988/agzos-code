@@ -4,6 +4,8 @@
  * A busca roda no main (ipc/search.js → window.agzos.search): pasta local ou remota (SSH),
  * maiúsculas/minúsculas, palavra inteira, regex com grupos ($1), incluir/excluir por glob.
  * Arquivos abertos com alterações não salvas entram com o texto do editor (overlays).
+ * Workspace com várias pastas: busca em cada raiz (globs relativos a cada uma) e agrupa
+ * os resultados por pasta; a substituição vai num único pedido (um só "Desfazer").
  *
  * Substituir (Ctrl+Shift+H ou a seta ao lado da busca): prévia riscado → novo em cada
  * ocorrência; substituir uma ocorrência, um arquivo ou tudo (com confirmação) e diff de prévia
@@ -16,9 +18,11 @@ import { registerCommands } from './command-palette.js';
 import { lucideIcon } from './lucide.js';
 import { toast, toastAction } from './toast.js';
 import { renderTabs } from './tabs.js';
+import { folderLabel } from './workspace-utils.js';
 
 const State = window.AgzosState;
 const MIN_QUERY = 2;
+const MAX_MATCHES = 2000; // mesmo limite do main (ipc/search.js), somado entre as pastas
 
 const opts = {
   query: '', replace: '', replaceOpen: false,
@@ -300,25 +304,52 @@ export async function runSearch() {
     els.results.replaceChildren(hint('Abra uma pasta primeiro.'));
     return;
   }
-  const remote = String(State.workspaceRoot).startsWith('ssh://');
-  els.summary.textContent = remote ? 'Buscando no host…' : 'Buscando…';
-  let res;
-  try {
-    res = await api().find(State.workspaceRoot, searchOptions({
-      replace: opts.replaceOpen ? opts.replace : undefined,
-      overlays: dirtyOverlays(),
-    }));
-  } catch (e) {
-    if (my !== seq) return;
-    last = null;
-    els.summary.textContent = '';
-    const msg = cleanError(e);
-    els.results.replaceChildren(hint(remote ? `Falha na busca remota: ${msg}` : msg));
-    return;
+  // Workspace com várias pastas: busca em cada raiz (local ou SSH), na ordem do workspace.
+  // Incluir/excluir valem relativos a cada raiz; o main confere cada uma no guard.
+  const roots = searchRoots();
+  const anyRemote = roots.some((r) => String(r.path).startsWith('ssh://'));
+  els.summary.textContent = anyRemote ? 'Buscando no host…' : 'Buscando…';
+  const overlays = dirtyOverlays();
+  const agg = { files: [], total: 0, truncated: false, multi: roots.length > 1, errors: [] };
+  for (const r of roots) {
+    if (agg.total >= MAX_MATCHES) { agg.truncated = true; break; }
+    const remote = String(r.path).startsWith('ssh://');
+    let res;
+    try {
+      res = await api().find(r.path, searchOptions({
+        replace: opts.replaceOpen ? opts.replace : undefined,
+        overlays,
+        maxMatches: MAX_MATCHES - agg.total,
+      }));
+    } catch (e) {
+      if (my !== seq) return;
+      const msg = cleanError(e);
+      // Erro da própria busca (regex inválida) vale para todas as pastas: mostra e para.
+      if (/Expressão regular inválida|Digite o texto|Busca muito longa/.test(msg)) {
+        last = null;
+        els.summary.textContent = '';
+        els.results.replaceChildren(hint(msg));
+        return;
+      }
+      agg.errors.push(`${remote ? 'Falha na busca remota' : 'Falha na busca'}${agg.multi ? ` (${folderLabel(r)})` : ''}: ${msg}`);
+      continue;
+    }
+    if (my !== seq || res?.cancelled) return;
+    for (const f of res.files) agg.files.push({ ...f, root: r.path, folder: folderLabel(r) });
+    agg.total += res.total;
+    agg.truncated = agg.truncated || !!res.truncated;
   }
-  if (my !== seq || res?.cancelled) return;
-  last = res;
+  if (my !== seq) return;
+  last = agg;
   renderResults();
+}
+
+/** Raízes do workspace ([{ path, name? }]); pasta única → só ela. */
+function searchRoots() {
+  const folders = Array.isArray(State.workspaceFolders) && State.workspaceFolders.length
+    ? State.workspaceFolders
+    : (State.workspaceRoot ? [{ path: State.workspaceRoot }] : []);
+  return folders.filter((f) => f && f.path);
 }
 
 function cleanError(e) {
@@ -357,14 +388,39 @@ function renderResults() {
   if (!last) return;
   const files = visibleFiles();
   renderSummary(files);
+  const errors = (last.errors || []).map((m) => hint(m));
   if (!files.length) {
-    els.results.replaceChildren(hint('Nenhum resultado.'));
+    els.results.replaceChildren(...errors, hint('Nenhum resultado.'));
     return;
   }
   const showReplace = opts.replaceOpen;
   const frag = document.createDocumentFragment();
-  for (const f of files) frag.append(renderFile(f, showReplace));
+  frag.append(...errors);
+  let currentRoot = null;
+  for (const f of files) {
+    // Várias pastas: cabeçalho da pasta antes dos arquivos dela.
+    if (last.multi && f.root !== currentRoot) {
+      currentRoot = f.root;
+      frag.append(renderFolderHead(f, files.filter((x) => x.root === f.root)));
+    }
+    frag.append(renderFile(f, showReplace));
+  }
   els.results.replaceChildren(frag);
+}
+
+function renderFolderHead(f, filesOfRoot) {
+  const head = document.createElement('div');
+  head.className = 'sr-folder';
+  head.dataset.root = f.root;
+  head.title = f.root;
+  const name = document.createElement('span');
+  name.className = 'sr-folder-name';
+  name.textContent = f.folder;
+  const count = document.createElement('span');
+  count.className = 'sr-count';
+  count.textContent = String(filesOfRoot.reduce((n, x) => n + x.matches.length, 0));
+  head.append(lucideIcon('folder', { size: 14 }), name, count);
+  return head;
 }
 
 function splitRel(rel) {
@@ -430,7 +486,7 @@ function renderMatch(f, m, showReplace) {
   // Para leitores de tela (e testes): caminho:linha da ocorrência.
   const label = document.createElement('span');
   label.className = 'sr-only';
-  label.textContent = `${f.rel}:${m.line} `;
+  label.textContent = `${last?.multi && f.folder ? `${f.folder}/` : ''}${f.rel}:${m.line} `;
   const ln = document.createElement('span');
   ln.className = 'sr-line-no';
   ln.textContent = String(m.line);
@@ -562,6 +618,7 @@ async function replaceTargets(targets) {
       } else disk.push(t);
     }
     let res = { count: 0, files: 0, written: [], skipped: [], stale: 0, opId: null };
+    // Um pedido para todas as raízes: cada caminho é conferido no guard; um só "Desfazer".
     if (disk.length) res = await api().replace(State.workspaceRoot, searchOptions({ replace: opts.replace, targets: disk }));
     // Abertos e limpos: recarrega do disco (o Ctrl+Z do editor também desfaz).
     for (const p of res.written) {

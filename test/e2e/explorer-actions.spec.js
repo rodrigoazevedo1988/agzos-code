@@ -4,7 +4,7 @@ const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { launchApp } = require('./helpers');
 
-test('cabeçalho do Explorer: 4 ações, atualizar e recolher pastas', async () => {
+test('cabeçalho do Explorer: 5 ações, atualizar e recolher pastas', async () => {
   const ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-explorer-')));
   fs.mkdirSync(path.join(ws, 'src', 'lib'), { recursive: true });
   fs.writeFileSync(path.join(ws, 'src', 'lib', 'a.js'), '1');
@@ -15,8 +15,8 @@ test('cabeçalho do Explorer: 4 ações, atualizar e recolher pastas', async () 
 
     const actions = page.locator('#explorer-actions');
     await expect(actions).toBeVisible();
-    await expect(actions.locator('button')).toHaveCount(4);
-    for (const id of ['btn-new-file', 'btn-new-folder', 'btn-refresh-explorer', 'btn-collapse-folders']) {
+    await expect(actions.locator('button')).toHaveCount(5);
+    for (const id of ['btn-new-file', 'btn-new-folder', 'btn-refresh-explorer', 'btn-expand-folders', 'btn-collapse-folders']) {
       await expect(actions.locator(`#${id}`)).toBeVisible();
     }
     await expect(page.locator('#btn-open-folder')).toHaveCount(0);
@@ -47,6 +47,99 @@ test('cabeçalho do Explorer: 4 ações, atualizar e recolher pastas', async () 
   } finally {
     await app.close();
     fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('Expandir todas as pastas: desce nas subpastas, pula node_modules/.git, para no limite e tem comando na paleta', async () => {
+  const ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-expand-')));
+  fs.mkdirSync(path.join(ws, 'src', 'lib', 'util', 'fundo'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'src', 'lib', 'util', 'fundo', 'profundo.js'), '1');
+  fs.mkdirSync(path.join(ws, 'docs'));
+  fs.writeFileSync(path.join(ws, 'docs', 'guia.md'), '#');
+  fs.mkdirSync(path.join(ws, 'node_modules', 'pacote'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'node_modules', 'pacote', 'index.js'), '1');
+  fs.mkdirSync(path.join(ws, '.git', 'objects'), { recursive: true });
+  const { app, page, errors } = await launchApp({ settings: { welcomeSeen: true, onboardingCompleted: true } });
+  try {
+    await app.evaluate((_e, d) => global.__agzosAllowRoot(d), ws);
+    await page.evaluate(async (d) => { const m = await import('./scripts/file-tree.js'); await m.openWorkspace(d); }, ws);
+    const btn = page.locator('#btn-expand-folders');
+    await expect(btn).toHaveAttribute('title', 'Expandir todas as pastas');
+    await expect(btn.locator('svg')).toHaveCount(1);
+
+    await btn.click();
+    await expect(page.locator('.tree-row', { hasText: 'profundo.js' })).toBeVisible();
+    await expect(page.locator('.tree-row', { hasText: 'guia.md' })).toBeVisible();
+    // node_modules aparece, mas fechado; .git fica oculto (files.exclude).
+    await expect(page.locator('.tree-row', { hasText: 'node_modules' })).toBeVisible();
+    await expect(page.locator('.tree-row', { hasText: 'pacote' })).toHaveCount(0);
+    await expect(page.locator('.tree-row[data-path$="/.git"]')).toHaveCount(0);
+
+    // Recolher e expandir pela paleta de comandos.
+    await page.locator('#btn-collapse-folders').click();
+    await expect(page.locator('.tree-row', { hasText: 'profundo.js' })).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.type('Expandir Todas as Pastas');
+    await expect(page.locator('#cmd-list li').first()).toContainText('Explorer: Expandir Todas as Pastas');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.tree-row', { hasText: 'profundo.js' })).toBeVisible();
+
+    // Limite de segurança: para e avisa.
+    await page.locator('#btn-collapse-folders').click();
+    const stats = await page.evaluate(async () => {
+      const m = await import('./scripts/file-tree.js');
+      return m.expandAllFolders({ maxFolders: 2 });
+    });
+    expect(stats.limited).toBe(true);
+    expect(stats.folders).toBe(2);
+    await expect(page.locator('.toast', { hasText: 'limite de segurança' })).toBeVisible();
+    await expect(page.locator('.tree-row', { hasText: 'profundo.js' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('Expandir todas as pastas em workspace com 2 pastas: percorre cada raiz (sem ler a raiz virtual)', async () => {
+  test.setTimeout(60000);
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-expand-ws-')));
+  const api = path.join(base, 'api');
+  const web = path.join(base, 'web');
+  fs.mkdirSync(path.join(api, 'src', 'rotas'), { recursive: true });
+  fs.writeFileSync(path.join(api, 'src', 'rotas', 'usuarios.js'), '1');
+  fs.mkdirSync(path.join(api, 'node_modules', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(web, 'assets', 'img'), { recursive: true });
+  fs.writeFileSync(path.join(web, 'assets', 'img', 'logo.svg'), '<svg/>');
+  const { app, page, errors } = await launchApp({ settings: { welcomeSeen: true, onboardingCompleted: true } });
+  try {
+    await app.evaluate(({ dialog }, dirs) => {
+      const queue = [...dirs];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [queue.shift()] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    }, [api, web]);
+    const run = (id) => page.evaluate(async (c) => (await import('./scripts/command-palette.js')).runCommand(c), id);
+    await run('file.openFolder');
+    await expect(page.locator('#file-tree .tree-row[data-path$="/api/src"]')).toBeVisible();
+    await run('workspace.addFolder');
+    const roots = page.locator('#file-tree .tree-root > .tree-row');
+    await expect(roots).toHaveCount(2);
+    await page.locator('#btn-collapse-folders').click();
+    await expect(page.locator('.tree-row', { hasText: 'usuarios.js' })).toHaveCount(0);
+
+    const stats = await page.evaluate(async () => (await import('./scripts/file-tree.js')).expandAllFolders());
+    expect(stats.errors).toBe(0);
+    expect(stats.limited).toBe(false);
+    await expect(roots).toHaveCount(2);
+    await expect(page.locator('.tree-row', { hasText: 'usuarios.js' })).toBeVisible();
+    await expect(page.locator('.tree-row', { hasText: 'logo.svg' })).toBeVisible();
+    await expect(page.locator('.tree-row[data-path$="/api/node_modules"]')).toBeVisible();
+    await expect(page.locator('.tree-row[data-path$="/node_modules/lib"]')).toHaveCount(0);
+    await expect(page.locator('.toast.error')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 

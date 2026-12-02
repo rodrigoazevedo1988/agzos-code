@@ -125,8 +125,8 @@ test('teclado: Alt foca, setas navegam, Alt+letra abre, Esc fecha', async () => 
 test('item Em breve fica desabilitado, com selo, e não executa', async () => {
   const { app, page, errors } = await launchApp({ settings: SETTINGS });
   try {
-    await title(page, 'Executar').click();
-    const soon = item(page, 'run.startDebugging');
+    await title(page, 'Ver').click();
+    const soon = item(page, 'view.browser');
     await expect(soon).toHaveClass(/coming-soon/);
     await expect(soon).toHaveAttribute('aria-disabled', 'true');
     await expect(soon.locator('.mb-soon')).toHaveText('Em breve');

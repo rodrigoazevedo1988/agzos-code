@@ -12,6 +12,9 @@
  * - shell: `/bin/sh -i` sem pty.
  * - allowSftp: false recusa o subsystem sftp (servidor sem SFTP).
  * - dropAll() derruba as conexões; stopListening()/listen() simulam o host fora do ar.
+ * - sftpLog: cada requisição SFTP recebida ({ op, path, t }) — testes de N+1 contam idas.
+ * - latencyMs: atraso por requisição SFTP (simula a latência de rede; pedidos em
+ *   paralelo esperam juntos, em série somam). Pode mudar em runtime (setLatency).
  */
 
 const fs = require('fs');
@@ -49,6 +52,7 @@ function createSshServer({
   extraHostKeys = [],
   allowShell = true,
   allowSftp = true,
+  latencyMs = 0,
 } = {}) {
   if (!root) throw new Error('root obrigatório');
   const realRoot = fs.realpathSync(root);
@@ -56,6 +60,8 @@ function createSshServer({
   const envLog = [];
   const clients = new Set();
   const authLog = [];
+  const sftpLog = [];
+  let latency = Number(latencyMs) || 0;
 
   const allowedKeys = new Map(); // user → [parsed]
   for (const [name, u] of Object.entries(users)) {
@@ -91,6 +97,13 @@ function createSshServer({
   }
 
   function setupSftp(sftp) {
+    // Registra cada requisição (sftpLog) e aplica o atraso simulado antes de responder.
+    const on = sftp.on.bind(sftp);
+    sftp.on = (event, fn) => on(event, (reqid, ...args) => {
+      sftpLog.push({ op: event, path: typeof args[0] === 'string' ? args[0] : null, t: Date.now() });
+      if (latency > 0) setTimeout(() => fn(reqid, ...args), latency);
+      else fn(reqid, ...args);
+    });
     const handles = new Map();
     let nextHandle = 1;
     const newHandle = (value) => {
@@ -156,7 +169,8 @@ function createSshServer({
       const fh = getHandle(h);
       if (!fh || fh.fd == null) return sftp.status(reqid, STATUS_CODE.FAILURE);
       const buf = Buffer.alloc(length);
-      const n = fs.readSync(fh.fd, buf, 0, length, offset);
+      let n;
+      try { n = fs.readSync(fh.fd, buf, 0, length, offset); } catch (err) { return sftp.status(reqid, statusFor(err)); }
       if (n === 0) return sftp.status(reqid, STATUS_CODE.EOF);
       sftp.data(reqid, buf.subarray(0, n));
     });
@@ -305,6 +319,8 @@ function createSshServer({
     execLog,
     envLog,
     authLog,
+    sftpLog,
+    setLatency(ms) { latency = Number(ms) || 0; },
     listen,
     clientCount: () => clients.size,
     dropAll() { for (const c of clients) { try { c.end(); } catch { /* já caiu */ } } },

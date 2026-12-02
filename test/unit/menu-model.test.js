@@ -104,11 +104,30 @@ test('menu-model: toggles leem o contexto', async () => {
   assert.equal(findItem(MENUS, 'selection.multiCursorCtrl').checked(ctx({ multiCursorModifier: 'ctrlCmd' })), true);
 });
 
-test('menu-model: Executar só tem Em breve além de Executar Arquivo Ativo', async () => {
+test('menu-model: Executar completo (depurador), sem itens Em breve', async () => {
   const { MENUS } = await load('menu-model.js');
   const run = MENUS.find((m) => m.id === 'run');
-  const real = [...walk(run.items)].map((x) => x.item).filter((i) => i.type !== 'separator' && !i.comingSoon);
-  assert.deepEqual(real.map((i) => i.id), ['run.activeFile']);
+  const items = [...walk(run.items)].map((x) => x.item).filter((i) => i.type !== 'separator');
+  assert.deepEqual(items.filter((i) => i.comingSoon).map((i) => i.id), []);
+  const runs = items.filter((i) => i.run).map((i) => i.run);
+  assert.ok(runs.includes('run.activeFile'));
+  for (const id of ['debug.start', 'debug.runWithoutDebugging', 'debug.stop', 'debug.restart', 'debug.continue',
+    'debug.stepOver', 'debug.stepInto', 'debug.stepOut', 'debug.toggleBreakpoint', 'debug.newBreakpoint', 'debug.newLogpoint',
+    'debug.enableAllBreakpoints', 'debug.disableAllBreakpoints', 'debug.removeAllBreakpoints', 'debug.openConfigurations',
+    'debug.addConfiguration', 'debug.installDebuggers']) assert.ok(runs.includes(id), id);
+  const accel = Object.fromEntries(items.filter((i) => i.accel).map((i) => [i.id, i.accel]));
+  assert.equal(accel['run.startDebugging'], 'F5');
+  assert.equal(accel['run.withoutDebugging'], 'Ctrl+F5');
+  assert.equal(accel['run.toggleBreakpoint'], 'F9');
+  assert.equal(accel['run.stepOver'], 'F10');
+  // Sem sessão (Node): passos desabilitados, iniciar habilitado
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  assert.equal(byId['run.stepOver'].enabled({}), false);
+  assert.equal(byId['run.startDebugging'].enabled({}), true);
+  const view = MENUS.find((m) => m.id === 'view');
+  const v = [...walk(view.items)].map((x) => x.item);
+  assert.equal(v.find((i) => i.id === 'view.runView').run, 'debug.showView');
+  assert.equal(v.find((i) => i.id === 'view.debugConsole').run, 'debug.showConsole');
 });
 
 test('mnemonicsFor: prefere a primeira letra das palavras e ignora separadores/Em breve iguais', async () => {

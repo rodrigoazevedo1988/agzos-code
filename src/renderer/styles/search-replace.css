@@ -86,3 +86,12 @@
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
+
+/* Workspace com várias pastas: cabeçalho de cada pasta. */
+#search-results .sr-folder {
+  display: flex; align-items: center; gap: 5px; padding: 5px 2px 3px;
+  color: var(--fg); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .02em;
+  border-bottom: 1px solid var(--line);
+}
+#search-results .sr-folder .sr-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#search-results .sr-folder ~ .sr-file .sr-file-head { padding-left: 10px; }

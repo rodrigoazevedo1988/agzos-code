@@ -12,7 +12,7 @@
  *  - dynamic: o menubar.js expande o item em vários (ex.: pastas recentes).
  *  - accel: texto do atalho; string ou { default, linux, win32, darwin }.
  *
- * ctx (montado pelo menubar.js): { hasEditor, hasWorkspace, openCount, recentFolders,
+ * ctx (montado pelo menubar.js): { hasEditor, hasWorkspace, isWorkspace, openCount, recentFolders,
  *   settings, sidebarVisible, panelVisible, statusBarVisible, platform }
  */
 
@@ -20,6 +20,10 @@ const hasEditor = (c) => !!c?.hasEditor;
 const hasWorkspace = (c) => !!c?.hasWorkspace;
 const ed = (c) => c?.settings?.editor || {};
 const SEP = { type: 'separator' };
+// Estado da sessão de depuração (debug.js expõe window.AgzosDebug; em Node: sem sessão).
+const debugSession = () => globalThis.AgzosDebug?.state?.session || null;
+const debugActive = () => { const s = debugSession(); return !!s && s.state !== 'terminated'; };
+const debugPaused = () => debugActive() && !debugSession().noDebug && !!globalThis.AgzosDebug?.state?.paused;
 
 const soon = (id, label, hint) => ({ id, label, comingSoon: true, ...(hint ? { hint } : {}) });
 const monaco = (id, label, actionId, accel) => ({
@@ -54,6 +58,7 @@ export const MENUS = [
       SEP,
       { id: 'file.openFile', label: 'Abrir Arquivo…', run: 'file.openFile' },
       { id: 'file.openFolder', label: 'Abrir Pasta…', accel: 'Ctrl+O', run: 'file.openFolder' },
+      { id: 'file.openWorkspace', label: 'Abrir Workspace a partir de Arquivo…', run: 'workspace.openFile' },
       {
         id: 'file.openRecent',
         label: 'Abrir Recente',
@@ -64,8 +69,8 @@ export const MENUS = [
         ],
       },
       SEP,
-      soon('file.addFolderToWorkspace', 'Adicionar Pasta ao Workspace…', 'Workspaces com várias pastas ainda não são suportados'),
-      soon('file.saveWorkspaceAs', 'Salvar Workspace Como…', 'Arquivos de workspace ainda não são suportados'),
+      { id: 'file.addFolderToWorkspace', label: 'Adicionar Pasta ao Workspace…', run: 'workspace.addFolder' },
+      { id: 'file.saveWorkspaceAs', label: 'Salvar Workspace Como…', run: 'workspace.saveAs', enabled: hasWorkspace },
       SEP,
       { id: 'file.save', label: 'Salvar', accel: 'Ctrl+S', run: 'file.save', enabled: hasEditor },
       { id: 'file.saveAs', label: 'Salvar Como…', accel: 'Ctrl+Shift+S', run: 'file.saveAs', enabled: hasEditor },
@@ -111,6 +116,7 @@ export const MENUS = [
       { id: 'file.revert', label: 'Reverter Arquivo', run: 'file.revert', enabled: (c) => !!c?.hasEditor && !c?.untitled },
       { id: 'file.closeEditor', label: 'Fechar Editor', accel: 'Ctrl+W', run: 'file.closeTab', enabled: hasEditor },
       { id: 'file.closeFolder', label: 'Fechar Pasta', run: 'file.closeFolder', enabled: hasWorkspace },
+      { id: 'file.closeWorkspace', label: 'Fechar Workspace', run: 'workspace.close', enabled: (c) => !!c?.isWorkspace },
       { id: 'file.closeWindow', label: 'Fechar Janela', run: 'window.close' },
       SEP,
       { id: 'file.exit', label: 'Sair', accel: 'Ctrl+Q', run: 'app.quit' },
@@ -201,14 +207,14 @@ export const MENUS = [
       { id: 'view.explorer', label: 'Explorer', accel: 'Ctrl+Shift+E', run: 'view.focusExplorer' },
       { id: 'view.search', label: 'Pesquisar', accel: 'Ctrl+Shift+F', run: 'search.findInFiles' },
       { id: 'view.scm', label: 'Controle do Código-Fonte', accel: 'Ctrl+Shift+G', run: 'view.focusGit' },
-      soon('view.runView', 'Executar e Depurar'),
+      { id: 'view.runView', label: 'Executar e Depurar', accel: 'Ctrl+Shift+D', run: 'debug.showView' },
       { id: 'view.modules', label: 'Módulos Agzos', accel: 'Ctrl+Shift+X', run: 'view.focusModules' },
       { id: 'view.ai', label: 'Agzos IA', accel: 'Ctrl+Shift+A', run: 'view.focusAI' },
       soon('view.browser', 'Navegador'),
       SEP,
       { id: 'view.problems', label: 'Problemas', run: 'view.problems' },
       { id: 'view.output', label: 'Saída', run: 'view.output' },
-      soon('view.debugConsole', 'Console de Depuração'),
+      { id: 'view.debugConsole', label: 'Console de Depuração', run: 'debug.showConsole' },
       { id: 'view.terminal', label: 'Terminal', accel: 'Ctrl+`', run: 'view.showTerminal' },
       { id: 'view.ports', label: 'Portas', run: 'ports.refresh' },
       SEP,
@@ -257,28 +263,34 @@ export const MENUS = [
     label: 'Executar',
     mnemonic: 'X',
     items: [
+      { id: 'run.startDebugging', label: 'Iniciar Depuração', accel: 'F5', run: 'debug.start', enabled: (c) => !debugActive(c) || debugPaused(c) },
+      { id: 'run.withoutDebugging', label: 'Executar Sem Depuração', accel: 'Ctrl+F5', run: 'debug.runWithoutDebugging' },
+      { id: 'run.stopDebugging', label: 'Parar Depuração', accel: 'Shift+F5', run: 'debug.stop', enabled: debugActive },
+      { id: 'run.restartDebugging', label: 'Reiniciar Depuração', accel: 'Ctrl+Shift+F5', run: 'debug.restart', enabled: debugActive },
+      SEP,
+      { id: 'run.openConfigurations', label: 'Abrir Configurações de Depuração', run: 'debug.openConfigurations', enabled: hasWorkspace },
+      { id: 'run.addConfiguration', label: 'Adicionar Configuração…', run: 'debug.addConfiguration', enabled: hasWorkspace },
+      SEP,
+      { id: 'run.stepOver', label: 'Depuração Parcial', accel: 'F10', run: 'debug.stepOver', enabled: debugPaused },
+      { id: 'run.stepInto', label: 'Intervir', accel: 'F11', run: 'debug.stepInto', enabled: debugPaused },
+      { id: 'run.stepOut', label: 'Sair da Função', accel: 'Shift+F11', run: 'debug.stepOut', enabled: debugPaused },
+      { id: 'run.continue', label: 'Continuar', accel: 'F5', run: 'debug.continue', enabled: debugPaused },
+      SEP,
+      { id: 'run.toggleBreakpoint', label: 'Alternar Ponto de Interrupção', accel: 'F9', run: 'debug.toggleBreakpoint', enabled: hasEditor },
+      {
+        id: 'run.newBreakpoint',
+        label: 'Novo Ponto de Interrupção',
+        submenu: [
+          { id: 'run.newBreakpoint.conditional', label: 'Ponto de Interrupção Condicional…', run: 'debug.newBreakpoint', enabled: hasEditor },
+          { id: 'run.newBreakpoint.log', label: 'Ponto de Log…', run: 'debug.newLogpoint', enabled: hasEditor },
+        ],
+      },
+      { id: 'run.enableBreakpoints', label: 'Habilitar Todos os Pontos de Interrupção', run: 'debug.enableAllBreakpoints' },
+      { id: 'run.disableBreakpoints', label: 'Desabilitar Todos os Pontos de Interrupção', run: 'debug.disableAllBreakpoints' },
+      { id: 'run.removeBreakpoints', label: 'Remover Todos os Pontos de Interrupção', run: 'debug.removeAllBreakpoints' },
+      SEP,
       { id: 'run.activeFile', label: 'Executar Arquivo Ativo no Terminal', run: 'run.activeFile', enabled: hasEditor },
-      SEP,
-      soon('run.startDebugging', 'Iniciar Depuração', 'O Agzos Code ainda não tem depurador'),
-      soon('run.withoutDebugging', 'Executar Sem Depuração', 'O Agzos Code ainda não tem depurador'),
-      soon('run.stopDebugging', 'Parar Depuração'),
-      soon('run.restartDebugging', 'Reiniciar Depuração'),
-      SEP,
-      soon('run.openConfigurations', 'Abrir Configurações de Depuração'),
-      soon('run.addConfiguration', 'Adicionar Configuração…'),
-      SEP,
-      soon('run.stepOver', 'Depuração Parcial'),
-      soon('run.stepInto', 'Intervir'),
-      soon('run.stepOut', 'Sair da Função'),
-      soon('run.continue', 'Continuar'),
-      SEP,
-      soon('run.toggleBreakpoint', 'Alternar Ponto de Interrupção'),
-      soon('run.newBreakpoint', 'Novo Ponto de Interrupção'),
-      soon('run.enableBreakpoints', 'Habilitar Todos os Pontos de Interrupção'),
-      soon('run.disableBreakpoints', 'Desabilitar Todos os Pontos de Interrupção'),
-      soon('run.removeBreakpoints', 'Remover Todos os Pontos de Interrupção'),
-      SEP,
-      soon('run.installDebuggers', 'Instalar Depuradores Adicionais…'),
+      { id: 'run.installDebuggers', label: 'Instalar Depuradores Adicionais…', run: 'debug.installDebuggers' },
     ],
   },
   {

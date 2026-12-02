@@ -275,7 +275,7 @@ export function setupMenuActions() {
     { id: 'task.build',            label: 'Terminal: Executar Tarefa de Build',           hint: 'Ctrl+Shift+B', run: runBuildTask },
     // Ajuda
     { id: 'help.welcome',       label: 'Ajuda: Boas-vindas',                 run: () => import('./welcome.js').then((m) => m.showWelcome()) },
-    { id: 'help.docs',          label: 'Ajuda: Documentação',                run: openUrl(`${REPO_URL}#readme`) },
+    { id: 'help.docs',          label: 'Ajuda: Abrir Documentação',          run: () => import('./help-center.js').then((m) => m.openHelp()) },
     { id: 'help.releaseNotes',  label: 'Ajuda: Notas da Versão',             run: openUrl(`${REPO_URL}/blob/main/CHANGELOG.md`) },
     { id: 'help.reportIssue',   label: 'Ajuda: Relatar Problema',            run: openUrl(`${REPO_URL}/issues/new`) },
     { id: 'help.license',       label: 'Ajuda: Ver Licença',                 run: openUrl(`${REPO_URL}/blob/main/LICENSE`) },

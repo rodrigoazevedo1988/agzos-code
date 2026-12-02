@@ -111,6 +111,14 @@ O arquivo é regravado com a **mesma codificação** e os **mesmos finais de lin
 - UTF-8 com ou sem BOM, UTF-16 LE e UTF-16 BE são preservados;
 - arquivos em outras codificações (Latin-1/Windows-1252) **não são alterados** — eles aparecem como “ignorados” no aviso final, para não corromper acentos.
 
+## Workspace com várias pastas
+
+Num workspace com mais de uma pasta (**Arquivo › Adicionar Pasta ao Workspace…**), a busca percorre **todas as pastas**, locais ou remotas, na ordem do workspace. Os resultados aparecem **agrupados por pasta**, com o nome dela no cabeçalho.
+
+- **arquivos a incluir/excluir** valem **dentro de cada pasta**: `src` pega a pasta `src` de cada uma delas;
+- **Substituir Tudo** troca em todas as pastas de uma vez, e o **Desfazer** do aviso restaura os arquivos de todas elas;
+- se uma pasta falhar (por exemplo, um host SSH desconectado), as outras continuam e o painel mostra o aviso daquela pasta.
+
 ## Pasta remota (SSH)
 
 Com uma pasta remota aberta (botão **Abrir uma conexão remota**, `><`, na barra de status › escolha o host), a busca roda no próprio servidor (com `rg` se estiver instalado, senão `grep`) e a substituição grava pelos mesmos canais seguros do editor (SFTP). O Histórico Local guarda a versão anterior na sua máquina. Em pastas muito grandes, refine com **arquivos a incluir** para a busca ser mais rápida.

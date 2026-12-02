@@ -12,6 +12,8 @@
  *    (algorithms.serverHostKey, como o OpenSSH). Servidor sem nenhum deles →
  *    HOSTKEY_MISMATCH (nunca "desconhecido").
  *
+ * Desempenho: TCP_NODELAY ligado na conexão (ver noDelay em openConnection).
+ *
  * Tempo limite (READY_TIMEOUT_MS): timer próprio que pausa enquanto askSecret/
  * askHostKey esperam o usuário (o readyTimeout do ssh2 fica desligado: ele corre
  * até o fim da autenticação, inclusive durante os diálogos).
@@ -247,7 +249,13 @@ async function openConnection(resolved, {
         }, () => { hostError = new RemoteError('Conexão cancelada.', 'HOSTKEY_REJECTED'); verify(false); });
     };
 
+    // TCP_NODELAY: sem o binding nativo do ssh2 (excluído do pacote; no Electron não
+    // carrega), cada pacote SSH sai em mais de uma escrita e o Nagle + ACK atrasado do
+    // TCP somam ~40 ms a cada requisição SFTP. Liga ao conectar e de novo no ready.
+    const noDelay = () => { try { client.setNoDelay?.(true); } catch { /* socket fechado */ } };
+    client.once('connect', noDelay);
     client.once('ready', () => {
+      noDelay();
       if (settled) return;
       settled = true;
       timer?.clear();

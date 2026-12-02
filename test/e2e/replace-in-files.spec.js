@@ -191,3 +191,55 @@ test('Substituir nos Arquivos em pasta remota (SSH): busca no host, grava pelo p
     await server.close();
   }
 });
+
+test('Substituir nos Arquivos em workspace com 2 pastas: agrupa por pasta, globs por raiz, desfazer cobre as duas', async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agzos-replace-ws-')));
+  const api = path.join(base, 'api');
+  const web = path.join(base, 'web');
+  fs.mkdirSync(path.join(api, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(web, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(api, 'src', 'servidor.js'), 'const cliente = 1;\r\n');
+  fs.writeFileSync(path.join(api, 'leia.md'), 'cliente\n');
+  fs.writeFileSync(path.join(web, 'src', 'pagina.js'), 'cliente();\n');
+  const { app, page, errors } = await launchApp({ settings: { welcomeSeen: true, onboardingCompleted: true } });
+  try {
+    await app.evaluate(({ dialog }, dirs) => {
+      const queue = [...dirs];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [queue.shift()] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      dialog.showSaveDialog = async () => ({ canceled: true });
+    }, [api, web]);
+    // Sem await no runCommand: alguns comandos só resolvem depois de diálogos/recarga.
+    const run = (id) => page.evaluate((c) => { import('./scripts/command-palette.js').then((m) => m.runCommand(c)); }, id);
+    await run('file.openFolder');
+    await expect.poll(() => page.evaluate(() => window.AgzosState.workspaceRoot)).toBe(api);
+    await run('workspace.addFolder');
+    await expect.poll(() => page.evaluate(() => (window.AgzosState.workspaceFolders || []).length)).toBe(2);
+
+    await run('search.replaceInFiles');
+    await page.fill('#search-text', 'cliente');
+    await page.fill('#search-replace', 'freguês');
+    // "src" em incluir vale dentro de cada pasta: leia.md (raiz de api) fica de fora.
+    await page.locator('#panel-search .sr-scope-toggle').click();
+    await page.fill('#search-include', 'src');
+    await expect(page.locator('#panel-search .sr-summary')).toHaveText('2 resultados em 2 arquivos', { timeout: 15000 });
+    await expect(results(page).locator('.sr-folder-name')).toHaveText(['api', 'web']);
+    await expect(results(page)).toContainText('web/src/pagina.js:1');
+
+    await page.locator('#panel-search .sr-replace-all').click();
+    await page.locator('.git-dialog .git-btn-primary').click();
+    await expect(page.locator('.toast-action', { hasText: '2 ocorrências substituídas em 2 arquivos.' })).toBeVisible({ timeout: 15000 });
+    expect(fs.readFileSync(path.join(api, 'src', 'servidor.js'), 'utf8')).toBe('const freguês = 1;\r\n');
+    expect(fs.readFileSync(path.join(web, 'src', 'pagina.js'), 'utf8')).toBe('freguês();\n');
+    expect(fs.readFileSync(path.join(api, 'leia.md'), 'utf8')).toBe('cliente\n');
+
+    await page.locator('.toast-action-btn', { hasText: 'Desfazer' }).click();
+    await expect(page.locator('.toast', { hasText: 'Substituição desfeita em 2 arquivos.' })).toBeVisible({ timeout: 15000 });
+    expect(fs.readFileSync(path.join(api, 'src', 'servidor.js'), 'utf8')).toBe('const cliente = 1;\r\n');
+    expect(fs.readFileSync(path.join(web, 'src', 'pagina.js'), 'utf8')).toBe('cliente();\n');
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
