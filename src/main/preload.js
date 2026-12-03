@@ -326,7 +326,13 @@ contextBridge.exposeInMainWorld('agzos', {
   // Git do sistema. Respostas: { ok: true, data } | { ok: false, error: { message, kind } }.
   git: {
     available: () => ipcRenderer.invoke('git:available'),
-    status: (cwd) => ipcRenderer.invoke('git:status', cwd),
+    status: (cwd, options) => ipcRenderer.invoke('git:status', cwd, options),
+    watch: (cwd) => ipcRenderer.invoke('git:watch', cwd),
+    onChanged: (cb) => {
+      const handler = (_event, info) => cb(info);
+      ipcRenderer.on('git:changed', handler);
+      return () => ipcRenderer.removeListener('git:changed', handler);
+    },
     init: (cwd) => ipcRenderer.invoke('git:init', cwd),
     stage: (cwd, paths) => ipcRenderer.invoke('git:stage', cwd, paths),
     unstage: (cwd, paths) => ipcRenderer.invoke('git:unstage', cwd, paths),
