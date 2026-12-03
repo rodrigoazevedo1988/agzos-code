@@ -6,9 +6,10 @@
  * Tokens nunca saem do main.
  */
 
+const fs = require('fs');
 const path = require('path');
 const ops = require('../git/ops');
-const { getStatus, repoRoot } = require('../git/status');
+const { getStatus, getPanelStatus, invalidateStatusCache, repoRoot } = require('../git/status');
 const { gitVersion, GitError, GIT_INSTALL_URL } = require('../git/run');
 const { getCommitGuard, SecretsDetectedError } = require('../modules/envvault/commit-guard');
 const { guardResolver } = require('../lib/window-guards');
@@ -115,10 +116,35 @@ function register(ipcMain, { guard, guardFor, accounts, commitGuard }) {
     return { ...v, installUrl: GIT_INSTALL_URL };
   }));
 
-  ipcMain.handle('git:status', wrap(async (e, cwd) => getStatus(assertCwd(cwd, e?.sender))));
+  // Status do painel: coalescido por pasta + caches curtos (ver getPanelStatus).
+  ipcMain.handle('git:status', wrap(async (e, cwd, options = {}) => getPanelStatus(assertCwd(cwd, e?.sender), {
+    fresh: !!options?.fresh,
+    owner: e?.sender?.id ?? null,
+  })));
+
+  // Vigia leve de .git (só pasta local): avisa a janela quando index/HEAD/refs mudam
+  // (commit no terminal, checkout, fetch…), no lugar de polling curto.
+  const watchers = new Map(); // sender.id → { close }
+  ipcMain.handle('git:watch', wrap(async (e, cwd) => {
+    const sender = e?.sender;
+    const id = sender?.id;
+    if (id == null) return { watching: false };
+    watchers.get(id)?.close();
+    watchers.delete(id);
+    if (!cwd || isRemote(cwd)) return { watching: false };
+    const dir = assertCwd(cwd, sender);
+    const w = await watchGitDir(dir, () => {
+      try { if (!sender.isDestroyed()) sender.send('git:changed', { cwd }); } catch { /* janela fechou */ }
+    });
+    if (!w) return { watching: false };
+    watchers.set(id, w);
+    if (typeof sender.once === 'function') sender.once('destroyed', () => { w.close(); if (watchers.get(id) === w) watchers.delete(id); });
+    return { watching: true };
+  }));
 
   ipcMain.handle('git:init', wrap(async (e, cwd) => {
     const dir = assertCwd(cwd, e?.sender);
+    invalidateStatusCache();
     await ops.init(dir);
     return getStatus(dir);
   }));
@@ -220,4 +246,43 @@ function register(ipcMain, { guard, guardFor, accounts, commitGuard }) {
   return { assertCwd, queue, networkContext, identityFor };
 }
 
-module.exports = { register, wrap, ok, fail, identityFor, createQueue };
+/** Arquivos de .git que indicam mudança relevante para o painel. */
+const GIT_DIR_SIGNALS = new Set(['index', 'HEAD', 'ORIG_HEAD', 'FETCH_HEAD', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'packed-refs']);
+
+/**
+ * fs.watch não recursivo no gitdir e em gitdir/logs (logs/HEAD muda a cada commit,
+ * checkout, reset, pull). Eventos em rajada viram 1 aviso (debounce). → { close } | null
+ */
+async function watchGitDir(cwd, onChange, { debounceMs = 300, runGitImpl } = {}) {
+  const run = runGitImpl || require('../git/run').runGit;
+  let gitDir;
+  try {
+    const { stdout } = await run(cwd, ['rev-parse', '--absolute-git-dir']);
+    gitDir = stdout.trim();
+  } catch { return null; }
+  if (!gitDir) return null;
+  let timer = null;
+  const fire = (name) => {
+    const n = String(name || '');
+    if (n && (n.endsWith('.lock') || (!GIT_DIR_SIGNALS.has(n) && n !== 'logs'))) return;
+    clearTimeout(timer);
+    timer = setTimeout(onChange, debounceMs);
+  };
+  const handles = [];
+  for (const [dir, filter] of [[gitDir, fire], [path.join(gitDir, 'logs'), (n) => { if (n === 'HEAD') fire('HEAD'); }]]) {
+    try {
+      const h = fs.watch(dir, { persistent: false }, (_ev, name) => filter(name));
+      h.on('error', () => { try { h.close(); } catch { /* já fechado */ } });
+      handles.push(h);
+    } catch { /* sem logs/ (reflog desligado) ou sem permissão */ }
+  }
+  if (!handles.length) return null;
+  return {
+    close() {
+      clearTimeout(timer);
+      for (const h of handles) { try { h.close(); } catch { /* já fechado */ } }
+    },
+  };
+}
+
+module.exports = { register, wrap, ok, fail, identityFor, createQueue, watchGitDir };

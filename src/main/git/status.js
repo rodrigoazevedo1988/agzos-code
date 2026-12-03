@@ -3,6 +3,7 @@
  */
 
 const { runGit, redact } = require('./run');
+const { createCoalescer, createTtlCache } = require('./throttle');
 
 const US = '\x1f'; // separador de campo
 const RS = '\x1e'; // separador de registro
@@ -212,7 +213,100 @@ async function getStatus(cwd, opts = {}) {
   };
 }
 
+/*
+ * Status para o painel (1.2.6): repositórios grandes e pasta SSH.
+ * - Coalescido por pasta: rajada de pedidos (salvar, foco, polling) → no máximo
+ *   1 `git status` em voo + 1 pendente.
+ * - Raiz do repositório (`rev-parse`) e remotes (`remote -v`) em cache curto: num
+ *   refresh comum roda só o `git status` (antes eram 3 processos).
+ * - Sem `files` na resposta (já vêm separados em staged/changes/conflicts): metade do IPC.
+ * opts.fresh: ignora os caches (atualização pedida pelo usuário, após operações).
+ */
+const INFO_TTL_MS = 30_000;
+const REMOTES_TTL_MS = 15_000;
+const infoCache = createTtlCache(INFO_TTL_MS);
+const remotesCache = createTtlCache(REMOTES_TTL_MS);
+const statusCoalescer = createCoalescer();
+let cacheGen = 0; // invalidação durante uma leitura em voo: o resultado dela não entra no cache
+
+function invalidateStatusCache(cwd) {
+  cacheGen += 1;
+  if (cwd) {
+    infoCache.delete(cwd);
+    remotesCache.delete(cwd);
+  } else {
+    infoCache.clear();
+    remotesCache.clear();
+  }
+}
+
+async function cachedRepoInfo(cwd, opts, fresh) {
+  if (!fresh) {
+    const hit = infoCache.get(cwd);
+    if (hit !== undefined) return hit;
+  }
+  const gen = cacheGen;
+  const info = await repoInfo(cwd, opts);
+  if (gen === cacheGen) infoCache.set(cwd, info);
+  return info;
+}
+
+async function cachedRemotes(root, opts, fresh) {
+  if (!fresh) {
+    const hit = remotesCache.get(root);
+    if (hit !== undefined) return hit;
+  }
+  const gen = cacheGen;
+  const rem = await runGit(root, ['remote', '-v'], opts).catch(() => ({ stdout: '' }));
+  const list = parseRemotes(rem.stdout).map((r) => ({ ...r, url: redact(r.url) }));
+  if (gen === cacheGen) remotesCache.set(root, list);
+  return list;
+}
+
+async function computePanelStatus(cwd, opts, fresh) {
+  const info = await cachedRepoInfo(cwd, opts, fresh);
+  if (!info) return { notRepo: true };
+  const { root, prefix } = info;
+  let st;
+  let remotes;
+  try {
+    [st, remotes] = await Promise.all([
+      runGit(root, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], opts),
+      cachedRemotes(root, opts, fresh),
+    ]);
+  } catch (e) {
+    // Repositório apagado/movido com a raiz em cache: refaz do zero uma vez.
+    if (!fresh && (e.kind === 'not-repo' || e.code === 'ENOENT')) {
+      invalidateStatusCache(cwd);
+      return computePanelStatus(cwd, opts, true);
+    }
+    throw e;
+  }
+  const { files, ...parsed } = parseStatusV2(st.stdout);
+  const groups = groupFiles(files);
+  return {
+    root,
+    prefix,
+    ...parsed,
+    ...groups,
+    remotes,
+    count: groups.staged.length + groups.changes.length + groups.conflicts.length,
+  };
+}
+
+/**
+ * Status para a UI: coalescido + caches. opts.owner separa janelas (pasta SSH usa a
+ * conexão da janela que pediu). → mesmo formato de getStatus, sem `files`.
+ */
+function getPanelStatus(cwd, { fresh = false, owner = null, ...opts } = {}) {
+  if (fresh) invalidateStatusCache(cwd);
+  const key = `${owner ?? ''}|${cwd}`;
+  return statusCoalescer(key, () => computePanelStatus(cwd, opts, fresh));
+}
+
 module.exports = {
+  getPanelStatus,
+  invalidateStatusCache,
   parseStatusV2,
   groupFiles,
   parseLog,

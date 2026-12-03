@@ -10,19 +10,40 @@
  * - Pasta remota (cwd `ssh://…`): roda `git -C <raiz> …` no host pelo provider da
  *   janela (exec com aspas POSIX). O token do GitHub NUNCA vai ao host (ficaria
  *   visível no `ps` de lá): push/pull/fetch usam as credenciais do próprio host.
+ * - Carga (1.2.6): GIT_OPTIONAL_LOCKS=0 (leituras nunca disputam o index.lock com o
+ *   usuário) e limite de processos simultâneos — local: LOCAL_CONCURRENCY; por host
+ *   SSH: REMOTE_CONCURRENCY (sobram canais para abrir/salvar arquivos). Operações de
+ *   rede/clone (timeout maior que o padrão) não entram na fila.
  */
 
 const childProcess = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { createLimiter } = require('./throttle');
 
 const TIMEOUT_MS = 15_000;
 const REMOTE_TIMEOUT_MS = 30_000;
-const REMOTE_GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LC_ALL: 'C', LANGUAGE: 'C' };
+const REMOTE_GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', LANGUAGE: 'C' };
 const NETWORK_TIMEOUT_MS = 120_000;
 const CLONE_TIMEOUT_MS = 30 * 60_000;
 const GIT_INSTALL_URL = 'https://git-scm.com/downloads';
 const GIT_MISSING_MESSAGE = 'Git não encontrado. Instale o Git e reinicie o Agzos Code.';
+const LOCAL_CONCURRENCY = Math.max(2, Math.min(6, Math.floor((os.cpus()?.length || 4) / 2)));
+const REMOTE_CONCURRENCY = 2;
+
+const localLimit = createLimiter(LOCAL_CONCURRENCY);
+const remoteLimits = new Map(); // authority → limiter
+function remoteLimit(cwd) {
+  const authority = String(cwd).slice('ssh://'.length).split('/')[0];
+  let l = remoteLimits.get(authority);
+  if (!l) { l = createLimiter(REMOTE_CONCURRENCY); remoteLimits.set(authority, l); }
+  return l;
+}
+/** Rede/clone (timeout explícito maior que o do SSH) não esperam na fila. */
+function isLongOp(opts) {
+  return Number(opts?.timeoutMs) > REMOTE_TIMEOUT_MS;
+}
 
 class GitError extends Error {
   constructor(message, { code = null, stderr = '', kind = 'git' } = {}) {
@@ -95,6 +116,8 @@ function buildEnv({ token, baseEnv = process.env } = {}) {
   }
   env.GIT_TERMINAL_PROMPT = '0';
   env.GCM_INTERACTIVE = 'never';
+  // Leituras (status, diff…) não pegam o index.lock: nada de "index.lock exists" para o usuário.
+  env.GIT_OPTIONAL_LOCKS = '0';
   // Mensagens do git em inglês: a classificação de erros depende do texto.
   env.LC_ALL = 'C';
   env.LANGUAGE = 'C';
@@ -147,7 +170,22 @@ function friendlyMessage(kind, stderr) {
  * → Promise<{ stdout, stderr }>. Erro: GitError { code, stderr, kind, message }.
  */
 function runGit(cwd, args, opts = {}) {
-  if (typeof cwd === 'string' && cwd.startsWith('ssh://')) return runGitRemote(cwd, args, opts);
+  if (typeof cwd === 'string' && cwd.startsWith('ssh://')) {
+    if (isLongOp(opts)) return runGitRemote(cwd, args, opts);
+    // O provider sai do contexto da janela (AsyncLocalStorage) AGORA: dentro da fila a
+    // função roda no contexto de quem liberou a vaga.
+    let provider = opts.provider;
+    if (!provider) {
+      try { provider = require('../workspace/provider-for').providerFor(cwd); } catch { provider = null; }
+    }
+    const o = provider ? { ...opts, provider } : opts;
+    return remoteLimit(cwd)(() => runGitRemote(cwd, args, o));
+  }
+  if (isLongOp(opts)) return runGitLocal(cwd, args, opts);
+  return localLimit(() => runGitLocal(cwd, args, opts));
+}
+
+function runGitLocal(cwd, args, opts = {}) {
   const {
     token, timeoutMs = TIMEOUT_MS, execFileImpl = childProcess.execFile, onStderr,
     gitPath = defaultGitPath(), baseEnv,
@@ -247,6 +285,10 @@ module.exports = {
   friendlyMessage,
   gitVersion,
   TIMEOUT_MS,
+  REMOTE_TIMEOUT_MS,
+  LOCAL_CONCURRENCY,
+  REMOTE_CONCURRENCY,
+  limiterStats: () => ({ local: localLimit.stats() }),
   NETWORK_TIMEOUT_MS,
   CLONE_TIMEOUT_MS,
   GIT_INSTALL_URL,
