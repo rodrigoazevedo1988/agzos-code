@@ -18,6 +18,7 @@ import { invalidateQuickOpenCache } from './command-palette.js';
 import { gitStatusFor } from './git-decorations.js';
 import { isRemotePath, parentPath, joinRemote, remoteAuthority, remotePathPart, hostLabel } from './remote-paths.js';
 import { isWorkspaceFilePath, folderLabel } from './workspace-utils.js';
+import { flattenVisible, visibleWindow, compareEntries, VIRTUAL_MIN_ROWS } from './tree-virtual.js';
 
 const State = window.AgzosState;
 
@@ -31,14 +32,23 @@ let contextExtraRuns = []; // ações extras do menu aberto agora
 const fileBadges = new Map(); // caminho absoluto → texto (setFileBadge)
 
 /* --------------------------------------------------------------------------
-   Render
+   Render (lista plana; virtualizada acima de VIRTUAL_MIN_ROWS linhas)
    -------------------------------------------------------------------------- */
+let flatRows = []; // [{ node, depth }] visíveis, na ordem da tela
+let rowByPath = new Map(); // caminho → nó (cliques delegados no #file-tree)
+let selectedPath = null;
+let rowHeight = 0; // medido na primeira linha desenhada (densidade/fonte mudam a altura)
+let paintedRange = null; // { first, last } desenhados no modo virtual
+let paintQueued = false;
+
 export function render() {
   const host = treeHost();
   if (!host) return;
-  host.replaceChildren();
 
   if (!State.workspaceRoot) {
+    host.replaceChildren();
+    flatRows = [];
+    rowByPath = new Map();
     host.hidden = true;
     const empty = emptyHost();
     if (empty) empty.hidden = false;
@@ -47,6 +57,7 @@ export function render() {
   host.hidden = false;
   const empty = emptyHost();
   if (empty) empty.hidden = true;
+  bindHost(host);
 
   if (!treeRoot) {
     treeRoot = makeTreeRoot();
@@ -56,13 +67,120 @@ export function render() {
     }).catch((e) => console.error('Erro ao ler pasta raiz:', e));
   }
 
-  // Workspace com várias pastas: cada pasta é uma raiz recolhível (nó virtual por cima).
-  if (treeRoot.virtual) {
-    host.classList.add('multi-root');
-    for (const child of treeRoot.children) host.appendChild(buildNode(child, 0));
-  } else {
-    host.classList.remove('multi-root');
-    host.appendChild(buildNode(treeRoot, 0));
+  host.classList.toggle('multi-root', !!treeRoot.virtual);
+  flatRows = flattenVisible(treeRoot);
+  rowByPath = new Map(flatRows.map((r) => [r.node.path, r.node]));
+  paintedRange = null;
+  rowHeight = 0; // densidade/fonte da interface podem ter mudado: mede de novo
+  paint(host);
+}
+
+/** Desenha as linhas (todas, ou só a janela visível em listas grandes). */
+function paint(host = treeHost()) {
+  if (!host) return;
+  const total = flatRows.length;
+  host.classList.toggle('tree-virtual', total > VIRTUAL_MIN_ROWS);
+  if (total <= VIRTUAL_MIN_ROWS) {
+    const frag = document.createDocumentFragment();
+    for (const r of flatRows) frag.appendChild(buildRow(r.node, r.depth));
+    host.replaceChildren(frag);
+    host.style.paddingTop = '';
+    host.style.paddingBottom = '';
+    return;
+  }
+  if (!rowHeight) rowHeight = measureRowHeight(host);
+  const sc = scroller(host);
+  const listTop = sc ? host.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop : 0;
+  const win = visibleWindow({
+    count: total,
+    rowHeight,
+    scrollTop: sc ? sc.scrollTop - listTop : 0,
+    viewHeight: sc?.clientHeight || window.innerHeight,
+  });
+  if (paintedRange && paintedRange.first === win.first && paintedRange.last === win.last) return;
+  paintedRange = { first: win.first, last: win.last };
+  const frag = document.createDocumentFragment();
+  for (let i = win.first; i < win.last; i++) frag.appendChild(buildRow(flatRows[i].node, flatRows[i].depth));
+  host.replaceChildren(frag);
+  // Espaçadores como padding: a barra de rolagem continua com a altura da lista inteira.
+  host.style.paddingTop = `${win.padTop}px`;
+  host.style.paddingBottom = `${win.padBottom}px`;
+}
+
+function schedulePaint() {
+  if (paintQueued || flatRows.length <= VIRTUAL_MIN_ROWS) return;
+  paintQueued = true;
+  requestAnimationFrame(() => { paintQueued = false; paint(); });
+}
+
+function scroller(host) {
+  return host.closest('.sidebar-content') || host.parentElement;
+}
+
+function measureRowHeight(host) {
+  const probe = buildRow({ name: 'x', path: '', isDirectory: false }, 0);
+  probe.style.visibility = 'hidden';
+  host.appendChild(probe);
+  const row = probe.querySelector('.tree-row') || probe;
+  const h = row.getBoundingClientRect().height;
+  probe.remove();
+  return h > 0 ? h : 0;
+}
+
+/** Eventos delegados: um ouvinte por tipo no #file-tree, em vez de 4 por linha. */
+function bindHost(host) {
+  if (host.__agzosTreeBound) return;
+  host.__agzosTreeBound = true;
+  const nodeOf = (e) => {
+    const row = e.target.closest?.('.tree-row');
+    return row && host.contains(row) ? rowByPath.get(row.dataset.path) || null : null;
+  };
+  host.addEventListener('click', (e) => {
+    const node = nodeOf(e);
+    if (!node) return;
+    e.stopPropagation();
+    if (node.isDirectory) toggleDir(node);
+    else selectAndOpen(node);
+  });
+  host.addEventListener('dblclick', (e) => {
+    const node = nodeOf(e);
+    if (!node) return;
+    e.stopPropagation();
+    if (node.isDirectory) toggleDir(node);
+    else openFile(node.path);
+  });
+  host.addEventListener('contextmenu', (e) => {
+    const node = nodeOf(e);
+    if (!node) return;
+    e.preventDefault();
+    e.stopPropagation();
+    showContextMenu(e.clientX, e.clientY, node);
+  });
+  // Pasta remota: mouse parado no arquivo → pré-leitura (o clique abre sem esperar o host).
+  let hoverPath = null;
+  host.addEventListener('mouseover', (e) => {
+    const node = nodeOf(e);
+    const p = node && !node.isDirectory && isRemotePath(node.path) ? node.path : null;
+    if (p === hoverPath) return;
+    hoverPath = p;
+    if (p) schedulePrefetch(p);
+    else cancelPrefetch();
+  });
+  host.addEventListener('mouseleave', () => { hoverPath = null; cancelPrefetch(); });
+  host.addEventListener('mousedown', () => { hoverPath = null; cancelPrefetch(); }); // clicou: a abertura já lê
+  // Arrastar um arquivo para o Agzos IA anexa (o main confere o caminho no guard).
+  host.addEventListener('dragstart', (e) => {
+    const node = nodeOf(e);
+    if (!node || node.isDirectory) return;
+    e.dataTransfer.setData('application/x-agzos-path', node.path);
+    e.dataTransfer.setData('text/plain', node.path);
+    e.dataTransfer.effectAllowed = 'copy';
+  });
+  const sc = scroller(host);
+  sc?.addEventListener('scroll', schedulePaint, { passive: true });
+  if (sc && typeof ResizeObserver !== 'undefined') {
+    // Painel mostrado de novo / redimensionado: refaz a janela (e a medida da linha).
+    new ResizeObserver(() => { paintedRange = null; rowHeight = 0; schedulePaint(); }).observe(sc);
   }
 }
 
@@ -95,13 +213,8 @@ function makeTreeRoot() {
   };
 }
 
-function buildNode(node, depth) {
-  const container = document.createElement('div');
-  container.className = 'tree-item';
-  container.dataset.path = node.path;
-  container.dataset.isDir = String(node.isDirectory);
-  if (node.isRoot) container.classList.add('tree-root');
-
+/** Uma linha. Raízes de workspace ficam num .tree-item.tree-root (estilo e testes contam com ele). */
+function buildRow(node, depth) {
   const row = document.createElement('div');
   row.className = 'tree-node tree-row';
   row.dataset.path = node.path;
@@ -111,32 +224,17 @@ function buildNode(node, depth) {
   if (node.isRoot) row.dataset.root = 'true';
   const gitKind = gitStatusFor(node.path);
   if (gitKind) row.dataset.git = gitKind;
-  if (!node.isDirectory) {
-    // Arrastar um arquivo para o Agzos IA anexa (o main confere o caminho no guard).
-    row.draggable = true;
-    row.addEventListener('dragstart', (event) => {
-      event.dataTransfer.setData('application/x-agzos-path', node.path);
-      event.dataTransfer.setData('text/plain', node.path);
-      event.dataTransfer.effectAllowed = 'copy';
-    });
-  }
+  if (!node.isDirectory) row.draggable = true;
 
-  if (State.activePath === node.path && !node.isDirectory) {
-    row.classList.add('selected', 'active-file');
+  if (!node.isDirectory && (State.activePath === node.path || selectedPath === node.path)) {
+    row.classList.add('selected');
+    if (State.activePath === node.path) row.classList.add('active-file');
   }
 
   // Twisty (indicador de expansão para pastas, espaçador alinhado para arquivos)
   const twisty = document.createElement('span');
   twisty.className = 'twisty';
-  if (node.isDirectory) {
-    twisty.textContent = node.expanded ? '▾' : '▸';
-    twisty.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleDir(node);
-    });
-  } else {
-    twisty.textContent = '';
-  }
+  twisty.textContent = node.isDirectory ? (node.expanded ? '▾' : '▸') : '';
   row.appendChild(twisty);
 
   // Ícone estilizado conforme tema selecionado
@@ -163,50 +261,12 @@ function buildNode(node, depth) {
   const badgeText = fileBadges.get(node.path);
   if (badgeText) row.appendChild(buildBadge(badgeText));
 
-  // Click na linha
-  row.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (node.isDirectory) {
-      toggleDir(node);
-    } else {
-      selectAndOpen(node);
-    }
-  });
-
-  // Pasta remota: mouse parado no arquivo → pré-leitura (o clique abre sem esperar o host).
-  if (!node.isDirectory && isRemotePath(node.path)) {
-    row.addEventListener('mouseenter', () => schedulePrefetch(node.path));
-    row.addEventListener('mouseleave', cancelPrefetch);
-    row.addEventListener('mousedown', cancelPrefetch); // clicou: a abertura já lê
-  }
-
-  row.addEventListener('dblclick', (e) => {
-    e.stopPropagation();
-    if (node.isDirectory) {
-      toggleDir(node);
-    } else {
-      openFile(node.path);
-    }
-  });
-
-  row.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    showContextMenu(e.clientX, e.clientY, node);
-  });
-
+  if (!node.isRoot) return row;
+  const container = document.createElement('div');
+  container.className = 'tree-item tree-root';
+  container.dataset.path = node.path;
+  container.dataset.isDir = 'true';
   container.appendChild(row);
-
-  // Filhos renderizados verticalmente abaixo do item pai
-  if (node.isDirectory && node.expanded && node.children) {
-    const childrenContainer = document.createElement('div');
-    childrenContainer.className = 'tree-children';
-    for (const child of node.children) {
-      childrenContainer.appendChild(buildNode(child, depth + 1));
-    }
-    container.appendChild(childrenContainer);
-  }
-
   return container;
 }
 
@@ -226,16 +286,18 @@ function cancelPrefetch() {
 }
 
 function selectAndOpen(node) {
+  selectedPath = node.path;
   document.querySelectorAll('.tree-node.selected, .tree-row.selected').forEach((n) => n.classList.remove('selected'));
-  const el = treeHost()?.querySelector(`.tree-node[data-path="${cssEscape(node.path)}"], .tree-row[data-path="${cssEscape(node.path)}"]`);
+  const el = treeHost()?.querySelector(`.tree-row[data-path="${cssEscape(node.path)}"]`);
   if (el) el.classList.add('selected');
   openFile(node.path);
 }
 
 export function highlightActiveFile(filePath) {
+  selectedPath = filePath || null;
   document.querySelectorAll('.tree-node.selected, .tree-row.selected').forEach((n) => n.classList.remove('selected', 'active-file'));
   if (!filePath) return;
-  const el = treeHost()?.querySelector(`.tree-node[data-path="${cssEscape(filePath)}"], .tree-row[data-path="${cssEscape(filePath)}"]`);
+  const el = treeHost()?.querySelector(`.tree-row[data-path="${cssEscape(filePath)}"]`);
   if (el) el.classList.add('selected', 'active-file');
 }
 
@@ -243,9 +305,9 @@ export function highlightActiveFile(filePath) {
  * Lê a pasta (um readDir) e monta node.children, sem descer. Em pasta remota,
  * subpastas já lidas (pré-carga) mantêm os filhos: abrir de novo é instantâneo.
  */
-async function fetchChildren(node) {
+async function fetchChildren(node, { keepLoaded = false } = {}) {
   const items = await window.agzos.fs.readDir(node.path);
-  const prev = isRemotePath(node.path) && node.children
+  const prev = (keepLoaded || isRemotePath(node.path)) && node.children
     ? new Map(node.children.map((c) => [c.path, c]))
     : null;
   node.children = items
@@ -261,10 +323,7 @@ async function fetchChildren(node) {
         expanded: it.isDirectory && State.expandedDirs.has(it.path),
       };
     })
-    .sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
+    .sort(compareEntries);
   node.loadedAt = Date.now();
 }
 
@@ -503,7 +562,15 @@ export async function reloadChangedDirs(dirs) {
   }
   if (!nodes.size) return;
   for (const n of nodes) {
-    try { await loadChildren(n); } catch (err) { console.warn('[explorer] recarregar', n.path, err); }
+    try {
+      // Só a pasta que mudou: subpastas abertas mantêm o que já foi lido (antes a
+      // mudança na raiz relia toda pasta expandida, inclusive as de milhares de itens).
+      await fetchChildren(n, { keepLoaded: true });
+      await Promise.all(n.children.filter((c) => c.expanded && !c.children).map((c) => loadChildren(c).catch(() => {
+        c.expanded = false;
+        State.expandedDirs.delete(c.path);
+      })));
+    } catch (err) { console.warn('[explorer] recarregar', n.path, err); }
   }
   if (treeRoot !== root) return;
   invalidateQuickOpenCache();

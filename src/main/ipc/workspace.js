@@ -37,6 +37,7 @@ function register(ipcMain, {
   guard, guardFor, getRecentFolders, addRecentFolder, clearRecentFolders = () => {},
   remoteManager = () => getRemoteManager(),
   dialog = null, getWindowFor = null, sessionFile = null, createWindow = null, log = console,
+  onFsChanged = null,
 }) {
   const guardOf = guardResolver({ guard, guardFor });
   // webContents.id → { folders: [{ path, name? }], file, kind, settings, dirty }
@@ -49,10 +50,13 @@ function register(ipcMain, {
   let pendingRestore = loadSession();
 
   const watcher = createWorkspaceWatcher({
-    send: (key, dirs) => {
+    send: (key, dirs, { structural = dirs } = {}) => {
       const id = watchKeys.get(key);
       const s = senders.get(id);
       if (s && !s.isDestroyed?.()) s.send('fs:changed', dirs);
+      if (structural.length) {
+        try { onFsChanged?.(structural); } catch { /* índice do Quick Open é cache */ }
+      }
     },
   });
 

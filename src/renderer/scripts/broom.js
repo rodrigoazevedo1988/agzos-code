@@ -113,12 +113,17 @@ async function refreshActive() {
 }
 
 function watchActive() {
-  setInterval(() => {
+  const check = () => {
     if (State.activePath !== lastActive) {
       lastActive = State.activePath;
       refreshActive();
     }
-  }, 300);
+  };
+  // Troca de aba avisa na hora; a verificação periódica cobre os caminhos que não
+  // avisam e para com a janela oculta/minimizada (antes: a cada 300 ms, sempre).
+  window.addEventListener('agzos:active-file-changed', check);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  setInterval(() => { if (!document.hidden) check(); }, 1000);
 }
 
 // ------------------------------------------------------------------- diálogos
