@@ -80,7 +80,8 @@ export function setupHighlighter() {
   // Cada grupo de editor tem o seu Monaco: decora todos (os novos também)
   forEachEditor((editor) => {
     let timer = null;
-    const schedule = (delay = 150) => {
+    // Relê o texto inteiro a cada pausa na digitação: 300 ms evita fazer isso entre teclas.
+    const schedule = (delay = 300) => {
       clearTimeout(timer);
       timer = setTimeout(() => refresh(editor), delay);
     };
