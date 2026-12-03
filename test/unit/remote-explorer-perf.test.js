@@ -317,3 +317,34 @@ test('pré-leitura (mouse no Explorer): só arquivo listado e pequeno; o clique 
     server.setLatency(0);
   }
 });
+
+test('salvar arquivo de 1,2 MB: os WRITE saem em paralelo (não um por ida); conteúdo e truncamento certos', async () => {
+  const LAT = 80;
+  const file = path.join(root, 'proj', 'salvo.js');
+  fs.writeFileSync(file, 'x'.repeat(2 * 1024 * 1024)); // maior que o novo: open 'w' tem de truncar
+  const text = '// gravado pelo editor remoto\n'.repeat(42000); // ~1,2 MB
+  server.setLatency(LAT);
+  try {
+    server.sftpLog.length = 0;
+    const t = Date.now();
+    assert.equal(await call('fs:writeFile', `${rootUri}/salvo.js`, text), true);
+    const ms = Date.now() - t;
+    const log = [...server.sftpLog];
+    const writes = log.filter((e) => e.op === 'WRITE').length;
+    assert.ok(writes > 10, `WRITEs: ${writes}`);
+    // Antes: ~40 idas em série (≈3,4 s com 80 ms). Agora: REALPATH, OPEN, WRITEs, CLOSE.
+    let trips = 0;
+    let last = -Infinity;
+    for (const e of log) { if (e.t - last > LAT / 2) trips++; last = e.t; }
+    assert.ok(trips <= 4, `idas: ${trips}`);
+    assert.ok(ms < LAT * 8 + 300, `levou ${ms} ms`);
+  } finally {
+    server.setLatency(0);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.equal((await call('fs:readFile', `${rootUri}/salvo.js`)).content, text);
+  await call('fs:writeFile', `${rootUri}/salvo.js`, '');
+  assert.equal(fs.readFileSync(file, 'utf8'), '');
+  await assert.rejects(call('fs:writeFile', `${rootUri}/link-fora/segredo.txt`, 'x'), /Acesso negado/);
+  assert.equal(fs.readFileSync(path.join(root, 'fora', 'segredo.txt'), 'utf8'), 'SEGREDO');
+});

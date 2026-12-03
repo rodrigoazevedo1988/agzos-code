@@ -34,6 +34,8 @@
  *  - Conteúdo lido fica CONTENT_TTL_MS em cache (a Vassoura, o histórico e outros
  *    módulos releem o arquivo logo depois de abrir). Gravar, renomear, apagar ou um
  *    stat com mtime/tamanho diferente descartam a entrada.
+ *  - Salvar: os WRITE também saem em paralelo (writeAllParallel); mesma semântica do
+ *    sftp.writeFile (open 'w', sem arquivo temporário, close esperado).
  *  - prefetch(uri): o Explorer pede ao parar o mouse num arquivo; se o clique vem logo,
  *    a leitura já está em cache (ou em andamento: o readFileInfo espera a mesma).
  */
@@ -67,6 +69,8 @@ const SFTP_PARALLEL = 8;
 const SNIFF_BYTES = 8192;
 /** Pedaços de READ em voo ao mesmo tempo num arquivo (como o fastGet do ssh2). */
 const READ_PARALLEL = 64;
+/** Pedaços de WRITE em voo ao mesmo tempo ao salvar. */
+const WRITE_PARALLEL = 64;
 /** Validade da "lista de arquivos comuns já contidos" vinda do readDir. */
 const KNOWN_TTL_MS = 30_000;
 const KNOWN_MAX = 50_000;
@@ -219,10 +223,34 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
     return { buf: parts.length === 1 ? parts[0] : Buffer.concat(parts, total), eof };
   }
 
+  /**
+   * Grava como o sftp.writeFile do ssh2 (open 'w' = cria/trunca, modo 0666, close
+   * esperado), mas com os WRITE em paralelo (até WRITE_PARALLEL em voo): o ssh2 manda
+   * um pedaço (~30 KB fora do OpenSSH) por ida. Erro num WRITE: fecha e lança.
+   */
+  async function writeAllParallel(s, p, buf) {
+    const handle = await new Promise((resolve, reject) => s.open(p, 'w', 0o666, (err, h) => (err ? reject(sftpError(err, toUri(p))) : resolve(h))));
+    const n = Number(s && s._maxWriteLen);
+    const chunk = n >= 4096 ? n : 32 * 1024 - 2 * 1024;
+    const offs = [];
+    for (let off = 0; off < buf.length; off += chunk) offs.push(off);
+    try {
+      await mapLimit(offs, WRITE_PARALLEL, (off) => new Promise((resolve, reject) => {
+        const len = Math.min(chunk, buf.length - off);
+        s.write(handle, buf, off, len, off, (err) => (err ? reject(sftpError(err, toUri(p))) : resolve()));
+      }));
+    } catch (err) {
+      await new Promise((resolve) => { try { s.close(handle, () => resolve()); } catch { resolve(); } });
+      throw err;
+    }
+    await new Promise((resolve, reject) => s.close(handle, (err) => (err ? reject(sftpError(err, toUri(p))) : resolve())));
+  }
+
   // ---- caches (por sessão SFTP: reconectar começa do zero)
   const knownFiles = new WeakMap(); // sftp → Map(caminho → { at, roots, size })
   const contents = new WeakMap(); // sftp → Map(caminho → { at, size, mtime, buffer })
   const inflight = new WeakMap(); // sftp → Map(caminho → Promise) — pré-leituras em andamento
+  const reading = new WeakMap(); // sftp → Map(caminho → nº de leituras em andamento)
   const rootsKey = () => (rootPaths() || []).join('\n');
   const mapOf = (wm, s) => {
     let m = wm.get(s);
@@ -330,9 +358,22 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
      * só se é binário pelos primeiros 8 KB. sniff: { binary } pelo byte NUL.
      * → { size, mtime, buffer?, binary?, tooLarge? }
      */
-    async readFileInfo(uri, { maxBytes = Infinity, sniff = false, viaPrefetch = false } = {}) {
+    async readFileInfo(uri, opts = {}) {
       const s = await sftp();
       const p = toPath(uri);
+      // Leitura em andamento: a pré-leitura do mesmo arquivo não dispara outra.
+      const r = mapOf(reading, s);
+      r.set(p, (r.get(p) || 0) + 1);
+      try {
+        return await provider.readFileInfoAt(s, p, uri, opts);
+      } finally {
+        if (r.get(p) > 1) r.set(p, r.get(p) - 1);
+        else r.delete(p);
+      }
+    },
+
+    /** Corpo do readFileInfo (sessão e caminho já resolvidos). */
+    async readFileInfoAt(s, p, uri, { maxBytes = Infinity, sniff = false, viaPrefetch = false } = {}) {
       let hit = cachedContent(s, p);
       if (!hit && !viaPrefetch && inflight.get(s)?.has(p)) {
         await inflight.get(s).get(p).catch(() => {}); // pré-leitura do mesmo arquivo: espera ela
@@ -408,7 +449,7 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
         const known = knownFile(s, p);
         if (!known || known.size > PREFETCH_MAX_BYTES) return false;
         const m = mapOf(inflight, s);
-        if (m.has(p)) return true;
+        if (m.has(p) || reading.get(s)?.has(p)) return true; // já está sendo lido
         const pr = provider.readFileInfo(uri, { maxBytes: PREFETCH_MAX_BYTES * 2, viaPrefetch: true });
         m.set(p, pr);
         try { await pr; } finally { m.delete(p); }
@@ -438,7 +479,9 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
       const s = await sftp();
       forget(s, toPath(uri));
       try {
-        await call('writeFile', uri, buf);
+        const p = toPath(uri);
+        await confine(s, p);
+        await writeAllParallel(s, p, buf);
       } finally {
         forget(s, toPath(uri));
       }
