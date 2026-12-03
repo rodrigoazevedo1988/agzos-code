@@ -29,7 +29,7 @@ function createWorkspaceWatcher({
   watchImpl = fs.watch, debounceMs = 250, send, log = console, platform = process.platform, maxDirs = 2000,
 } = {}) {
   const recursive = platform !== 'linux';
-  // ownerId → { root, dirs: Map(dir → fs.FSWatcher), pending:Set, timer, limitWarned }
+  // ownerId → { root, dirs: Map(dir → fs.FSWatcher), pending:Set, structural:Set, timer, limitWarned }
   const owners = new Map();
 
   function unwatch(ownerId) {
@@ -46,8 +46,12 @@ function createWorkspaceWatcher({
     const o = owners.get(ownerId);
     if (!o || !o.pending.size) return;
     const dirs = [...o.pending];
+    const structural = [...o.structural];
     o.pending.clear();
-    send(ownerId, dirs);
+    o.structural.clear();
+    // structural: pastas onde algo foi criado/apagado/renomeado (evento 'rename'); 'change'
+    // é só conteúdo — o índice do Quick Open não precisa ser refeito por um salvar.
+    send(ownerId, dirs, { structural });
   }
 
   function disable(ownerId, err) {
@@ -66,10 +70,12 @@ function createWorkspaceWatcher({
       return false;
     }
     o.dirs.set(dir, w);
-    w.on('change', (_type, filename) => {
+    w.on('change', (type, filename) => {
       const rel = filename ? String(filename) : '';
       if (rel && isIgnoredChange(rel)) return;
-      o.pending.add(rel ? path.dirname(path.join(dir, rel)) : dir);
+      const changed = rel ? path.dirname(path.join(dir, rel)) : dir;
+      o.pending.add(changed);
+      if (type !== 'change') o.structural.add(changed);
       clearTimeout(o.timer);
       o.timer = setTimeout(() => flush(ownerId), debounceMs);
     });
@@ -93,7 +99,7 @@ function createWorkspaceWatcher({
   function watch(ownerId, root) {
     unwatch(ownerId);
     if (!root) return false;
-    const o = { root: path.resolve(root), dirs: new Map(), pending: new Set(), timer: null, limitWarned: false };
+    const o = { root: path.resolve(root), dirs: new Map(), pending: new Set(), structural: new Set(), timer: null, limitWarned: false };
     owners.set(ownerId, o);
     if (!addWatcher(ownerId, o, recursive ? root : o.root)) {
       owners.delete(ownerId);
