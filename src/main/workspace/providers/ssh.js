@@ -20,6 +20,22 @@
  * contenção passar. readDir usa os attrs que o READDIR já traz (sem stat por entrada); só
  * links são resolvidos, em paralelo limitado. readFileInfo abre o arquivo uma vez
  * (open + fstat + read) em vez de stat + sniff + readFile.
+ *
+ * Desempenho (1.2.6) — abrir arquivo:
+ *  - O READ do ssh2 divide pedidos grandes em pedaços (32 KB fora do OpenSSH; até
+ *    ~254 KB com limits@openssh.com) e pede um depois do outro: 1,2 MB eram ~37 idas
+ *    em série. Agora todos os pedaços saem juntos (até READ_PARALLEL em voo), com um
+ *    byte a mais pedido para saber, na mesma ida, se o arquivo acabou ou cresceu.
+ *  - Arquivo comum que acabou de aparecer numa listagem (readDir, já contida) dispensa
+ *    o REALPATH: o caminho real é o da pasta (contida) + o nome, e não é link nem FIFO.
+ *    Vale por KNOWN_TTL_MS e só com as mesmas raízes. Abre direto e manda FSTAT junto
+ *    com os READs: 2 idas (OPEN; FSTAT + READs). Sem listagem: REALPATH + STAT juntos,
+ *    depois OPEN e READs (3 idas).
+ *  - Conteúdo lido fica CONTENT_TTL_MS em cache (a Vassoura, o histórico e outros
+ *    módulos releem o arquivo logo depois de abrir). Gravar, renomear, apagar ou um
+ *    stat com mtime/tamanho diferente descartam a entrada.
+ *  - prefetch(uri): o Explorer pede ao parar o mouse num arquivo; se o clique vem logo,
+ *    a leitura já está em cache (ou em andamento: o readFileInfo espera a mesma).
  */
 
 const path = require('path');
@@ -49,6 +65,16 @@ const withinPosix = (root, p) => root === '/' || p === root || p.startsWith(`${r
 /** Requisições SFTP simultâneas por operação (mesma sessão; o host processa em fila). */
 const SFTP_PARALLEL = 8;
 const SNIFF_BYTES = 8192;
+/** Pedaços de READ em voo ao mesmo tempo num arquivo (como o fastGet do ssh2). */
+const READ_PARALLEL = 64;
+/** Validade da "lista de arquivos comuns já contidos" vinda do readDir. */
+const KNOWN_TTL_MS = 30_000;
+const KNOWN_MAX = 50_000;
+/** Validade do conteúdo lido (releituras logo depois de abrir). */
+const CONTENT_TTL_MS = 3_000;
+const CONTENT_MAX_BYTES = 32 * 1024 * 1024;
+/** Pré-leitura ao passar o mouse no Explorer: só arquivos listados até este tamanho. */
+const PREFETCH_MAX_BYTES = 512 * 1024;
 
 /** map com no máximo `limit` promessas ao mesmo tempo (ordem preservada). */
 async function mapLimit(items, limit, fn) {
@@ -153,19 +179,113 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
       resolve(n);
     });
   });
-  async function readRange(s, handle, len, p) {
-    const buf = Buffer.allocUnsafe(len); // devolve só o trecho lido (subarray)
-    let pos = 0;
-    while (pos < len) {
-      let n;
-      try { n = await readAt(s, handle, buf, pos, len - pos, pos); } catch (err) { throw sftpError(err, toUri(p)); }
-      if (!n) break;
-      pos += n;
+  /** Tamanho do pedaço de READ que o ssh2 manda sem dividir (campo interno, com padrão). */
+  const chunkLen = (s) => {
+    const n = Number(s && s._maxReadLen);
+    return n >= 4096 ? n : 32 * 1024 - 2 * 1024;
+  };
+  /**
+   * Lê [start, end) com os pedaços em paralelo (até READ_PARALLEL em voo) e para no
+   * EOF. → { buf, eof } (eof: o arquivo acabou antes de `end`).
+   * sizeHint: tamanho esperado; leitura curta que chega até ele é o fim do arquivo
+   * (não pede de novo só para receber o EOF).
+   */
+  async function readSpan(s, handle, start, end, p, sizeHint = Infinity) {
+    const chunk = chunkLen(s);
+    const offs = [];
+    for (let off = start; off < end; off += chunk) offs.push(off);
+    const got = await mapLimit(offs, READ_PARALLEL, async (off) => {
+      const len = Math.min(chunk, end - off);
+      const buf = Buffer.allocUnsafe(len);
+      let n = 0;
+      while (n < len) {
+        let r;
+        try { r = await readAt(s, handle, buf, n, len - n, off + n); } catch (err) { throw sftpError(err, toUri(p)); }
+        if (!r) break;
+        n += r;
+        if (n < len && off + n >= sizeHint) break;
+      }
+      return n === len ? buf : buf.subarray(0, n);
+    });
+    const parts = [];
+    let total = 0;
+    let eof = false;
+    for (let i = 0; i < got.length; i++) {
+      const want = Math.min(chunk, end - offs[i]);
+      if (got[i].length) parts.push(got[i]);
+      total += got[i].length;
+      if (got[i].length < want) { eof = true; break; }
     }
-    if (pos === len) return buf;
-    // Leitura curta (arquivo especial/encolheu): copia para não reter o buffer grande.
-    return pos < len / 2 ? Buffer.from(buf.subarray(0, pos)) : buf.subarray(0, pos);
+    return { buf: parts.length === 1 ? parts[0] : Buffer.concat(parts, total), eof };
   }
+
+  // ---- caches (por sessão SFTP: reconectar começa do zero)
+  const knownFiles = new WeakMap(); // sftp → Map(caminho → { at, roots, size })
+  const contents = new WeakMap(); // sftp → Map(caminho → { at, size, mtime, buffer })
+  const inflight = new WeakMap(); // sftp → Map(caminho → Promise) — pré-leituras em andamento
+  const rootsKey = () => (rootPaths() || []).join('\n');
+  const mapOf = (wm, s) => {
+    let m = wm.get(s);
+    if (!m) { m = new Map(); wm.set(s, m); }
+    return m;
+  };
+  function rememberListed(s, entries) {
+    const m = mapOf(knownFiles, s);
+    if (m.size > KNOWN_MAX) m.clear();
+    const at = Date.now();
+    const roots = rootsKey();
+    for (const { full, size } of entries) m.set(full, { at, roots, size });
+  }
+  /** Arquivo comum listado há pouco (com as mesmas raízes) → { size } ou null. */
+  function knownFile(s, p) {
+    const e = knownFiles.get(s)?.get(p);
+    if (!e) return null;
+    if (Date.now() - e.at > KNOWN_TTL_MS || e.roots !== rootsKey()) { knownFiles.get(s).delete(p); return null; }
+    return e;
+  }
+  function cachedContent(s, p) {
+    const m = contents.get(s);
+    const e = m?.get(p);
+    if (!e) return null;
+    if (Date.now() - e.at > CONTENT_TTL_MS) { m.delete(p); return null; }
+    return e;
+  }
+  function rememberContent(s, p, info) {
+    const m = mapOf(contents, s);
+    const now = Date.now();
+    let total = info.buffer.length;
+    for (const [k, e] of m) {
+      if (now - e.at > CONTENT_TTL_MS) m.delete(k);
+      else total += e.buffer.length;
+    }
+    if (total > CONTENT_MAX_BYTES) m.clear();
+    if (info.buffer.length <= CONTENT_MAX_BYTES) m.set(p, { at: now, size: info.size, mtime: info.mtime, buffer: info.buffer });
+  }
+  // Sobe a cada forget: leitura que começou antes de uma gravação não entra no cache.
+  let epoch = 0;
+  /** Algo mudou no host por este provider: esquece o que foi lido/listado. */
+  function forget(s, p, { tree = false } = {}) {
+    epoch++;
+    for (const wm of [contents, knownFiles]) {
+      const m = wm.get(s);
+      if (!m) continue;
+      if (!tree) { m.delete(p); continue; }
+      for (const k of [...m.keys()]) if (k === p || k.startsWith(`${p}/`)) m.delete(k);
+    }
+  }
+  /** Resposta no formato de readFileInfo a partir do conteúdo completo. */
+  function infoFrom(full, { maxBytes, sniff }) {
+    const info = { size: full.size, mtime: full.mtime };
+    if (full.size > maxBytes) {
+      info.tooLarge = true;
+      if (sniff) info.binary = full.buffer.subarray(0, SNIFF_BYTES).includes(0);
+      return info;
+    }
+    info.buffer = full.buffer;
+    if (sniff) info.binary = full.buffer.subarray(0, SNIFF_BYTES).includes(0);
+    return info;
+  }
+
   const statOf = (attrs) => ({
     isDirectory: attrs.isDirectory(),
     isFile: attrs.isFile(),
@@ -184,6 +304,9 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
       const s = await sftp();
       const base = toPath(uri);
       const list = await readCall(s, base, () => raw(s, 'readdir', base));
+      // Arquivos comuns (não link) desta pasta contida: abrir dispensa o REALPATH.
+      rememberListed(s, list.filter((e) => e.attrs && e.attrs.isFile() && !(e.attrs.isSymbolicLink?.()))
+        .map((e) => ({ full: path.posix.join(base, e.filename), size: Number(e.attrs.size) || 0 })));
       // Tipo vem nos attrs do READDIR; só links pedem um STAT (tipo do alvo), em paralelo.
       // Sem contenção aqui: é só o tipo para desenhar; abrir/ler o link passa pela contenção.
       return mapLimit(list, SFTP_PARALLEL, async (e) => {
@@ -201,36 +324,97 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
     },
 
     /**
-     * Lê o arquivo numa passada só: contenção → open → fstat → read (close sem esperar).
+     * Lê o arquivo: contenção → open → read (close sem esperar). Ver "Desempenho (1.2.6)".
      * O open espera a contenção: abrir um FIFO/dispositivo fora da raiz travaria a sessão.
-     * maxBytes: acima disso não lê o conteúdo ({ tooLarge: true }); com sniff, lê
-     * só os primeiros 8 KB para saber se é binário. sniff: { binary } pelo byte NUL.
+     * maxBytes: acima disso não devolve o conteúdo ({ tooLarge: true }); com sniff, diz
+     * só se é binário pelos primeiros 8 KB. sniff: { binary } pelo byte NUL.
      * → { size, mtime, buffer?, binary?, tooLarge? }
      */
-    async readFileInfo(uri, { maxBytes = Infinity, sniff = false } = {}) {
+    async readFileInfo(uri, { maxBytes = Infinity, sniff = false, viaPrefetch = false } = {}) {
       const s = await sftp();
       const p = toPath(uri);
-      await confine(s, p);
+      let hit = cachedContent(s, p);
+      if (!hit && !viaPrefetch && inflight.get(s)?.has(p)) {
+        await inflight.get(s).get(p).catch(() => {}); // pré-leitura do mesmo arquivo: espera ela
+        hit = cachedContent(s, p);
+      }
+      if (hit) return infoFrom(hit, { maxBytes, sniff });
+      const startEpoch = epoch;
+      // Tamanho esperado: da listagem recente (dispensa o REALPATH) ou de um STAT que
+      // vai junto com a contenção.
+      let expect = knownFile(s, p)?.size;
+      let pre = null;
+      if (expect == null) {
+        pre = statOf(await readCall(s, p, () => raw(s, 'stat', p)));
+        if (pre.isDirectory) throw Object.assign(new Error(`É uma pasta: ${uri}`), { code: 'EISDIR', path: uri });
+        expect = pre.size;
+      }
       const handle = await raw(s, 'open', p, 'r');
       try {
-        let attrs;
-        try { attrs = await new Promise((resolve, reject) => s.fstat(handle, (err, a) => (err ? reject(err) : resolve(a)))); } catch {
-          attrs = await raw(s, 'stat', p); // servidores sem FSTAT
-        }
-        const st = statOf(attrs);
+        // FSTAT e os READs na mesma ida. Pede um byte além do esperado: se o arquivo
+        // cresceu, aparece aqui; se encolheu, o EOF chega antes.
+        const fstat = new Promise((resolve, reject) => s.fstat(handle, (err, a) => (err ? reject(err) : resolve(a))))
+          .then(statOf, () => pre || raw(s, 'stat', p).then(statOf)); // servidores sem FSTAT
+        const headEnd = expect > maxBytes ? (sniff ? SNIFF_BYTES : 0) : expect + 1;
+        const [st, head] = await Promise.all([fstat, readSpan(s, handle, 0, headEnd, p, expect)]);
         if (st.isDirectory) throw Object.assign(new Error(`É uma pasta: ${uri}`), { code: 'EISDIR', path: uri });
         const info = { size: st.size, mtime: st.mtime };
         if (st.size > maxBytes) {
           info.tooLarge = true;
-          if (sniff) info.binary = (await readRange(s, handle, SNIFF_BYTES, p)).includes(0);
+          if (sniff) {
+            const sn = head.buf.length >= Math.min(SNIFF_BYTES, st.size) ? head.buf : (await readSpan(s, handle, 0, SNIFF_BYTES, p)).buf;
+            info.binary = sn.subarray(0, SNIFF_BYTES).includes(0);
+          }
           return info;
         }
-        // size 0 pode ser arquivo especial (/proc…): lê até o EOF, com teto de maxBytes/5 MB.
-        info.buffer = await readRange(s, handle, st.size || Math.min(maxBytes, 5 * 1024 * 1024), p);
-        if (sniff) info.binary = info.buffer.subarray(0, SNIFF_BYTES).includes(0);
+        let buffer = head.buf;
+        let eof = head.eof;
+        if (expect > maxBytes) { buffer = Buffer.alloc(0); eof = false; } // encolheu: lê de novo abaixo
+        if (st.size > 0) {
+          // Faltou (o arquivo cresceu ou a listagem estava velha): lê o resto até st.size.
+          if (buffer.length < st.size) {
+            const more = await readSpan(s, handle, buffer.length, st.size, p);
+            buffer = Buffer.concat([buffer, more.buf]);
+          }
+          if (buffer.length > st.size) buffer = buffer.subarray(0, st.size);
+        } else {
+          // size 0 pode ser arquivo especial (/proc…): lê até o EOF, com teto de maxBytes/5 MB.
+          const cap = Math.min(maxBytes, 5 * 1024 * 1024);
+          while (!eof && buffer.length < cap) {
+            const more = await readSpan(s, handle, buffer.length, Math.min(cap, buffer.length + 1024 * 1024), p);
+            buffer = Buffer.concat([buffer, more.buf]);
+            eof = more.eof;
+          }
+          if (buffer.length > cap) buffer = buffer.subarray(0, cap);
+        }
+        info.buffer = buffer;
+        if (sniff) info.binary = buffer.subarray(0, SNIFF_BYTES).includes(0);
+        if (epoch === startEpoch) rememberContent(s, p, { size: info.size, mtime: info.mtime, buffer });
         return info;
       } finally {
         closeQuietly(s, handle); // sem esperar a resposta: uma ida a menos
+      }
+    },
+
+    /**
+     * Pré-leitura (Explorer, mouse parado no arquivo): só arquivo comum listado há pouco
+     * e com até PREFETCH_MAX_BYTES. Nunca lança. → true se leu (ou já tinha).
+     */
+    async prefetch(uri) {
+      try {
+        const s = await sftp();
+        const p = toPath(uri);
+        if (cachedContent(s, p)) return true;
+        const known = knownFile(s, p);
+        if (!known || known.size > PREFETCH_MAX_BYTES) return false;
+        const m = mapOf(inflight, s);
+        if (m.has(p)) return true;
+        const pr = provider.readFileInfo(uri, { maxBytes: PREFETCH_MAX_BYTES * 2, viaPrefetch: true });
+        m.set(p, pr);
+        try { await pr; } finally { m.delete(p); }
+        return true;
+      } catch {
+        return false;
       }
     },
 
@@ -251,13 +435,23 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
 
     async writeFile(uri, data) {
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf-8');
-      await call('writeFile', uri, buf);
+      const s = await sftp();
+      forget(s, toPath(uri));
+      try {
+        await call('writeFile', uri, buf);
+      } finally {
+        forget(s, toPath(uri));
+      }
     },
 
     async stat(uri) {
       const s = await sftp();
       const p = toPath(uri);
-      return statOf(await readCall(s, p, () => raw(s, 'stat', p)));
+      const st = statOf(await readCall(s, p, () => raw(s, 'stat', p)));
+      // Mudou no host desde a leitura: o conteúdo em cache não vale mais.
+      const c = contents.get(s)?.get(p);
+      if (c && (c.mtime !== st.mtime || c.size !== st.size)) forget(s, p);
+      return st;
     },
 
     /** stat sem contenção: só para workspace:open (a pasta nova ainda não é raiz). */
@@ -319,6 +513,7 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
           await raw(s, 'unlink', q);
         }
       };
+      forget(s, p, { tree: true });
       await removeInner(p, st.isDirectory && !st.isSymbolicLink);
     },
 
@@ -328,6 +523,8 @@ function createSshProvider({ manager, ownerId, authority, getRoots = null }) {
       const pb = toPath(b);
       await confine(s, pa);
       await confine(s, pb);
+      forget(s, pa, { tree: true });
+      forget(s, pb, { tree: true });
       await new Promise((resolve, reject) => s.rename(pa, pb, (err) => (err ? reject(sftpError(err, a)) : resolve())));
     },
 

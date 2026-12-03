@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld('agzos', {
     },
     findFiles: (p, maxResults) => ipcRenderer.invoke('fs:findFiles', p, maxResults),
     readFile: (p, opts) => ipcRenderer.invoke('fs:readFile', p, opts),
+    // Pasta remota: pré-lê o arquivo (mouse parado no Explorer) para o clique abrir na hora.
+    prefetch: (p) => ipcRenderer.invoke('fs:prefetch', p),
     readBinary: (p) => ipcRenderer.invoke('fs:readBinary', p),
     writeFile: (p, c) => ipcRenderer.invoke('fs:writeFile', p, c),
     mkdir: (p) => ipcRenderer.invoke('fs:mkdir', p),
