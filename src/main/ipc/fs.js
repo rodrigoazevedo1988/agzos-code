@@ -130,6 +130,21 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     return result;
   });
 
+  // Pré-leitura de arquivo remoto (mouse parado no Explorer): enche o cache curto do
+  // provider SSH para o clique seguinte abrir sem esperar o host. Local: nada a fazer.
+  ipcMain.handle('fs:prefetch', async (evt, p) => {
+    if (typeof p !== 'string' || !isRemote(p)) return false;
+    try {
+      const g = guardOf(evt?.sender);
+      if (!g.isAllowed(p)) return false;
+      const real = g.assertAllowed(p);
+      const prov = providerFor(real, evt?.sender);
+      return typeof prov.prefetch === 'function' ? await prov.prefetch(real) : false;
+    } catch {
+      return false;
+    }
+  });
+
   // Visualizadores de documentos (docx/xlsx): bytes crus, só dentro do guard.
   ipcMain.handle('fs:readBinary', async (evt, p) => {
     if (typeof p !== 'string' || !p) throw new Error('path required');

@@ -173,6 +173,13 @@ function buildNode(node, depth) {
     }
   });
 
+  // Pasta remota: mouse parado no arquivo → pré-leitura (o clique abre sem esperar o host).
+  if (!node.isDirectory && isRemotePath(node.path)) {
+    row.addEventListener('mouseenter', () => schedulePrefetch(node.path));
+    row.addEventListener('mouseleave', cancelPrefetch);
+    row.addEventListener('mousedown', cancelPrefetch); // clicou: a abertura já lê
+  }
+
   row.addEventListener('dblclick', (e) => {
     e.stopPropagation();
     if (node.isDirectory) {
@@ -201,6 +208,21 @@ function buildNode(node, depth) {
   }
 
   return container;
+}
+
+const PREFETCH_HOVER_MS = 120;
+let prefetchTimer = null;
+function schedulePrefetch(p) {
+  cancelPrefetch();
+  if (State.files.has(p)) return;
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    if (!State.files.has(p)) window.agzos?.fs?.prefetch?.(p)?.catch?.(() => {});
+  }, PREFETCH_HOVER_MS);
+}
+function cancelPrefetch() {
+  if (prefetchTimer) clearTimeout(prefetchTimer);
+  prefetchTimer = null;
 }
 
 function selectAndOpen(node) {
