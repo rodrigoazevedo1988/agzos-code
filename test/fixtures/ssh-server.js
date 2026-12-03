@@ -15,6 +15,8 @@
  * - sftpLog: cada requisição SFTP recebida ({ op, path, t }) — testes de N+1 contam idas.
  * - latencyMs: atraso por requisição SFTP (simula a latência de rede; pedidos em
  *   paralelo esperam juntos, em série somam). Pode mudar em runtime (setLatency).
+ *   Vale também para abrir um canal exec (o comando só começa depois do atraso).
+ * - execEvents: cada exec ({ command, t }) — testes contam comandos por ação.
  */
 
 const fs = require('fs');
@@ -57,6 +59,7 @@ function createSshServer({
   if (!root) throw new Error('root obrigatório');
   const realRoot = fs.realpathSync(root);
   const execLog = [];
+  const execEvents = [];
   const envLog = [];
   const clients = new Set();
   const authLog = [];
@@ -289,7 +292,10 @@ function createSshServer({
         session.on('sftp', (acc, rej) => (allowSftp ? setupSftp(acc()) : rej()));
         session.on('exec', (acc, _rej, info) => {
           execLog.push(info.command);
-          runProcess(acc(), '/bin/sh', ['-c', info.command], env);
+          execEvents.push({ command: info.command, t: Date.now() });
+          const start = () => runProcess(acc(), '/bin/sh', ['-c', info.command], env);
+          if (latency > 0) setTimeout(start, latency);
+          else start();
         });
         session.on('shell', (acc, rej) => {
           if (!allowShell) return rej();
@@ -317,6 +323,7 @@ function createSshServer({
     hostKey,
     hostPublic: publicBlob(hostKey),
     execLog,
+    execEvents,
     envLog,
     authLog,
     sftpLog,

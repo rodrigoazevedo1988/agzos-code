@@ -3,8 +3,13 @@
  * fluxos de clonar / publicar no GitHub / Pull Request e comandos da paleta.
  *
  * Toda operação git roda no main (window.agzos.git.*); o token do GitHub nunca
- * chega aqui. Atualiza ao abrir o painel, ao focar a janela, ao trocar de pasta
- * e por polling leve (só com a janela visível).
+ * chega aqui. Atualiza ao abrir o painel, ao focar a janela, ao trocar de pasta,
+ * ao salvar, quando o .git muda (vigia no main, pasta local) e por polling leve.
+ *
+ * Desempenho (1.2.6, repositórios grandes / SSH): ver git-refresh.js — refresh
+ * coalescido e com debounce, polling só com a janela focada e com backoff; a lista
+ * só é redesenhada se o status mudou e se o painel está visível; cada grupo mostra
+ * PAGE_SIZE arquivos por vez ("Mostrar mais").
  */
 
 import { toast } from './toast.js';
@@ -17,10 +22,17 @@ import { openGitDialog, confirmGit, isGitDialogOpen } from './git-dialog.js';
 import { createRepoPicker } from './github-repo-picker.js';
 import { repoDirName } from './github-repos-utils.js';
 import { setGitDecorations } from './git-decorations.js';
+import { createRefreshScheduler } from './git-refresh.js';
 
 const State = window.AgzosState;
 
-const POLL_MS = 3000;
+// Polling (ms): base com o painel aberto / fechado; teto do backoff sem mudanças.
+const POLL_BASE_MS = 5000;
+const POLL_HIDDEN_MS = 15000;
+const POLL_MAX_MS = 30000;
+const POLL_MAX_HIDDEN_MS = 90000;
+const PAGE_SIZE = 200; // arquivos por grupo antes do "Mostrar mais"
+
 const GIT_DOWNLOAD_URL = 'https://git-scm.com/downloads';
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo,read:user&description=Agzos%20Code';
 
@@ -38,13 +50,17 @@ const G = {
   message: '',
   repoRoot: null, // workspace com várias pastas: pasta escolhida na lista de repositórios
   repos: [], // [{ path, name, branch, count }] — pastas do workspace que são repositório
+  limit: {}, // grupo → quantos arquivos mostrar (paginação)
+  reposKey: null, // pastas do workspace na última leitura da lista de repositórios
 };
 
 let deps = { switchSidebarView: null };
-let refreshing = null;
-let refreshQueued = false;
-let pollTimer = null;
 let els = null;
+let panelHost = null;
+let scheduler = null;
+let lastSig = null; // assinatura do último estado desenhado
+let listsDirty = false; // painel fechado: lista fica para quando abrir
+let watchedRoot = null; // pasta com vigia de .git no main
 
 /* --------------------------------------------------------------------------
    Helpers
@@ -164,7 +180,11 @@ async function withBusy(label, fn, { refresh = true, quiet = false } = {}) {
   } finally {
     G.busy = null;
     if (refresh) await refreshGit({ log: true });
-    else renderHeader();
+    // O refresh só redesenha o que mudou: cabeçalho/compose saem do estado "ocupado" aqui.
+    if (els) {
+      renderHeader();
+      if (G.view === 'repo' && G.status && !G.status.notRepo) renderCompose();
+    }
   }
 }
 
@@ -189,6 +209,7 @@ export function setupGitPanel({ switchSidebarView } = {}) {
   deps.switchSidebarView = switchSidebarView || null;
   const host = document.getElementById('panel-git');
   if (!host) return;
+  panelHost = host;
   host.classList.add('git-panel');
   host.replaceChildren();
   // Tema de ícones trocado (icon-theme-apply.js): redesenha a lista de mudanças.
@@ -226,26 +247,37 @@ export function setupGitPanel({ switchSidebarView } = {}) {
   }
 
   window.addEventListener('agzos:workspace-changed', () => {
-    G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null;
+    G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null; G.limit = {};
     if (!workspaceFolders().some((f) => f.path === G.repoRoot)) G.repoRoot = null;
     if (workspaceFolders().length < 2) G.repos = [];
     refreshGit({ log: true });
   });
-  window.addEventListener('agzos:file-saved', () => refreshGit());
-  window.addEventListener('focus', () => refreshGit());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshGit(); });
+  scheduler?.stop();
+  scheduler = createRefreshScheduler({
+    run: doRefresh,
+    isActive: () => !document.hidden && document.hasFocus() && !!State.workspaceRoot && !G.busy && !isGitDialogOpen(),
+    baseMs: () => (isRemoteCwd() ? 2 : 1) * (panelVisible() ? POLL_BASE_MS : POLL_HIDDEN_MS),
+    maxMs: () => (panelVisible() ? POLL_MAX_MS : POLL_MAX_HIDDEN_MS),
+  });
+  // Eventos viram 1 refresh (debounce): salvar vários arquivos, foco + visibilidade juntos.
+  const nudge = () => { scheduler.wake(); scheduler.request(); };
+  window.addEventListener('agzos:file-saved', nudge);
+  window.addEventListener('focus', nudge);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) nudge(); });
   if (window.agzos?.git?.onProgress) window.agzos.git.onProgress(onProgress);
+  // .git mudou (commit/checkout no terminal, fetch…): aviso do vigia do main.
+  if (window.agzos?.git?.onChanged) window.agzos.git.onChanged(() => nudge());
 
-  // Ao abrir o painel, atualiza tudo
-  const obs = new MutationObserver(() => { if (!host.hidden) refreshGit({ log: true }); });
+  // Ao abrir o painel, atualiza tudo (e desenha a lista adiada enquanto estava fechado)
+  const obs = new MutationObserver(() => {
+    if (host.hidden) return;
+    if (listsDirty && G.view === 'repo') { listsDirty = false; renderLists(); }
+    scheduler.wake();
+    refreshGit({ log: true });
+  });
   obs.observe(host, { attributes: true, attributeFilter: ['hidden'] });
 
-  clearInterval(pollTimer);
-  pollTimer = setInterval(() => {
-    if (document.hidden || !State.workspaceRoot || G.busy || isGitDialogOpen()) return;
-    refreshGit();
-  }, POLL_MS);
-
+  scheduler.start();
   refreshGit({ log: true });
 }
 
@@ -313,34 +345,45 @@ export function getGitState() {
   return { view: G.view, status: G.status, log: G.log, account: G.account };
 }
 
+/**
+ * Atualiza o painel. log: true = pedido explícito (abrir painel, após operação,
+ * botão Atualizar): relê histórico/conta e ignora os caches do main.
+ * Chamadas em rajada se fundem (uma em voo + uma pendente).
+ */
 export async function refreshGit({ log = false } = {}) {
-  if (refreshing) {
-    refreshQueued = refreshQueued || { log };
-    if (log) refreshQueued.log = true;
-    return refreshing;
-  }
-  refreshing = (async () => {
-    try {
-      await doRefresh({ log });
-    } catch (e) {
-      console.error('[git] refresh falhou', e);
-    }
-  })();
-  await refreshing;
-  refreshing = null;
-  if (refreshQueued) {
-    const next = refreshQueued;
-    refreshQueued = false;
-    await refreshGit(next);
-  }
+  if (!scheduler) return;
+  await scheduler.runNow({ log });
 }
 
-async function doRefresh({ log }) {
-  if (!els) return;
+function panelVisible() {
+  return !!panelHost && !panelHost.hidden;
+}
+
+function isRemoteCwd() {
+  return String(cwd() || '').startsWith('ssh://');
+}
+
+/** Liga o vigia de .git do main para a pasta atual (só local; SSH fica no polling). */
+function ensureWatch(root) {
+  const target = root && !String(root).startsWith('ssh://') ? root : null;
+  if (target === watchedRoot) return;
+  watchedRoot = target;
+  if (!window.agzos?.git?.watch) return;
+  git.watch(target).catch(() => {});
+}
+
+/** → true se algo visível mudou (o agendador usa para o backoff do polling). */
+async function doRefresh({ log = false } = {}) {
+  if (!els) return false;
   if (!G.available || !G.available.ok) {
     try { G.available = await git.available(); } catch (e) { G.available = { ok: false, message: e.message }; }
   }
-  if (G.available.ok) await refreshRepos();
+  // Várias pastas: status das outras só em atualização explícita (ou quando a lista muda).
+  const reposKey = workspaceFolders().map((f) => f.path).join('\n');
+  if (G.available.ok && (log || reposKey !== G.reposKey)) {
+    G.reposKey = reposKey;
+    await refreshRepos();
+  }
   const root = cwd();
   if (!G.available.ok) {
     setView('nogit');
@@ -350,15 +393,20 @@ async function doRefresh({ log }) {
   } else {
     let st;
     try {
-      st = await git.status(root);
+      st = await git.status(root, { fresh: !!log });
     } catch (e) {
       G.error = e.message;
       if (e.kind === 'git-missing') { G.available = { ok: false, message: e.message }; setView('nogit'); }
       else setView('error');
-      finishRefresh();
-      return;
+      return finishRefresh();
     }
-    if (root !== cwd()) return; // trocou de pasta no meio
+    if (root !== cwd()) return false; // trocou de pasta no meio
+    ensureWatch(st.notRepo ? null : root);
+    const repoEntry = G.repos.find((r) => r.path === root);
+    if (repoEntry && !st.notRepo) {
+      repoEntry.count = st.count || 0;
+      repoEntry.branch = st.branch || (st.oid ? st.oid.slice(0, 7) : '');
+    }
     if (st.notRepo) {
       G.status = st;
       setView('norepo');
@@ -377,14 +425,33 @@ async function doRefresh({ log }) {
       setView('repo');
     }
   }
-  finishRefresh();
+  return finishRefresh();
+}
+
+/** Assinatura barata do status: mesma assinatura → nada a redesenhar. */
+export function statusSignature(st) {
+  if (!st) return '';
+  if (st.notRepo) return 'norepo';
+  const parts = [st.root, st.prefix, st.oid, st.branch, st.upstream, st.ahead, st.behind, st.detached, st.count, JSON.stringify(st.remotes || [])];
+  for (const [tag, list] of [['c', st.conflicts], ['s', st.staged], ['w', st.changes]]) {
+    parts.push(tag);
+    for (const f of list || []) parts.push(`${f.status || ''}${f.index}${f.worktree}${f.path}\u0000${f.origPath || ''}`);
+  }
+  return parts.join('\u0001');
 }
 
 function finishRefresh() {
+  const sig = [
+    G.view, G.error, cwd(), statusSignature(G.status), G.logKey, G.log.length, G.log[0]?.hash,
+    JSON.stringify(G.account), G.repos.map((r) => `${r.path}:${r.branch}:${r.count}`).join(','),
+  ].join('\u0002');
+  if (sig === lastSig) return false;
+  lastSig = sig;
   render();
   updateStatusBar();
   updateBadge();
   setGitDecorations(G.view === 'repo' ? G.status : null, cwd());
+  return true;
 }
 
 function setView(v) {
@@ -418,7 +485,7 @@ async function refreshRepos() {
 function selectRepo(p) {
   if (p === cwd()) return;
   G.repoRoot = p;
-  G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null;
+  G.log = []; G.logKey = null; G.account = null; G.accountKey = null; G.status = null; G.limit = {};
   refreshGit({ log: true });
 }
 
@@ -540,6 +607,10 @@ function renderCompose() {
 
 function renderLists() {
   const st = G.status;
+  if (!st || st.notRepo) return;
+  // Painel fechado: a lista (cara em repositório grande) espera o painel abrir.
+  if (!panelVisible()) { listsDirty = true; return; }
+  listsDirty = false;
   const scroll = els.lists.scrollTop;
   els.lists.replaceChildren();
 
@@ -591,7 +662,20 @@ function section(id, title, files, { actions = [], kind, emptyText } = {}) {
       const li = h('li', 'git-files-empty', emptyText);
       list.append(li);
     }
-    for (const f of files) list.append(fileRow(f, kind));
+    // Repositório com milhares de alterações: desenha em páginas.
+    const limit = G.limit[id] || PAGE_SIZE;
+    const frag = document.createDocumentFragment();
+    const n = Math.min(files.length, limit);
+    for (let i = 0; i < n; i++) frag.append(fileRow(files[i], kind));
+    list.append(frag);
+    if (files.length > n) {
+      const li = h('li', 'git-files-more');
+      const more = h('button', 'git-btn git-btn-ghost git-more-btn', `Mostrar mais ${Math.min(PAGE_SIZE, files.length - n)} (${files.length - n} restantes)`);
+      more.type = 'button';
+      more.addEventListener('click', () => { G.limit[id] = limit + PAGE_SIZE; renderLists(); });
+      li.append(more);
+      list.append(li);
+    }
     sec.append(list);
   }
   return sec;

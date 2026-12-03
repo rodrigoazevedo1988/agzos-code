@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.6 — 2026-12-03
+
+### Desempenho
+
+- **Pasta remota (SSH): abrir arquivo bem mais rápido**: um arquivo listado no Explorer abre em 2 idas ao servidor em vez de 4, e arquivos grandes são lidos com os pedaços em paralelo (1,2 MB passou de ~4 s para ~0,6 s com 80 ms de latência). Ao parar o mouse num arquivo do Explorer, ele é pré-lido e abre na hora. A Vassoura e outros módulos não releem do servidor o arquivo que acabou de abrir.
+- **Pasta remota (SSH): salvar arquivo grande mais rápido**: os pedaços são enviados em paralelo (1,2 MB passou de ~3,8 s para ~0,6 s com 80 ms de latência).
+- **Pasta remota (SSH): verificação de mudanças externas em lote**: todos os arquivos abertos são conferidos de uma vez; com a janela sem foco a verificação fica espaçada e, ao voltar, confere na hora.
+- **Git muito mais leve em repositórios grandes** (local e SSH): o painel mostra 200 arquivos por grupo com "Mostrar mais" e só redesenha quando o status muda. A atualização automática roda só com a janela focada, espaça sozinha quando nada muda e reage na hora a salvar, focar a janela e mudanças no `.git` (commit, checkout e fetch pelo terminal). Pedidos em rajada viram um único `git status`, há limite de processos git simultâneos (2 por host SSH) e as leituras não pegam mais o `index.lock`. Num repositório com 20 mil arquivos e 3 mil alterações, cada atualização caiu de 3–6 s para 0,2–0,5 s, e os processos git com o app parado caíram de 42–60 para 6–8 por minuto.
+- **Explorer em projetos grandes**: desenha só as linhas visíveis. Uma pasta com 5 mil itens abre em ~0,2 s (antes ~4 s), e abrir outras pastas ou digitar no editor não fica mais lento por causa dela.
+- **Ctrl+P encontra qualquer arquivo do projeto**: a lista é montada uma vez em segundo plano (até 100 mil arquivos, sem `node_modules`, `.git`, `dist`…) e atualizada quando arquivos são criados, renomeados ou apagados. Antes a busca parava em 1.500 arquivos e partes do projeto não apareciam.
+- **Arquivos grandes**: arquivos locais de até 50 MB abrem no editor. Acima de 2 MB (ou 50 mil linhas), realce de sintaxe, minimapa e dobras são desligados, com aviso, para manter a edição leve.
+- **Digitação mais leve**: o editor deixou de copiar o arquivo inteiro e redesenhar as abas a cada tecla, e verificações periódicas param com a janela minimizada.
+
 ## 1.2.5 — 2026-12-02
 
 ### Novidades

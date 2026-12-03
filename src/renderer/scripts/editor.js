@@ -11,6 +11,7 @@ import { renderTabs, focusTab } from './tabs.js';
 import { detectViewer, isViewerKind } from './viewers/detect.js';
 import { showViewer, hideViewer } from './viewers/index.js';
 import { attachMonaco, monacoThemeName, setTheme } from './theme-manager.js';
+import { isLargeText, largeFileEditorOptions, normalEditorOptions, formatMegabytes } from './large-file.js';
 import {
   initGroups, focusedGroup, getGroup, getGroups, groupsWithPath, focusGroup, closeGroupIfEmpty, saveLayoutSoon,
 } from './editor-groups.js';
@@ -414,6 +415,7 @@ export async function openMarkdownPreview(filePath = State.activePath, where = '
 function setModel(file, group = focusedGroup()) {
   const path = group.active;
   const model = ensureModel(path, file);
+  if (group.editor) syncLargeFileMode(group.editor, model);
   if (group.editor && group.editor.getModel() !== model) {
     group.editor.setModel(model);
     const view = group.viewStates.get(path);
@@ -436,22 +438,75 @@ function liveModel(path) {
 function ensureModel(path, file) {
   const existing = liveModel(path);
   if (existing) return existing;
-  const model = monaco.editor.createModel(file.content ?? '', detectLanguage(file.path || path));
+  const content = file.content ?? '';
+  // Arquivo grande: texto simples (sem tokenização nem serviços de linguagem).
+  const large = isLargeText(content);
+  const model = monaco.editor.createModel(content, large ? 'plaintext' : detectLanguage(file.path || path));
   models.set(path, model);
   // Caminho no modelo: o depurador (debug-editor.js) acha breakpoints e a linha
   // atual de cada grupo por ele (mesmo contrato de setModelPath).
   model.__agzosPath = path;
+  model.__agzosLarge = large;
+  if (large && !file.largeWarned) {
+    file.largeWarned = true;
+    toast(`Arquivo grande (${formatMegabytes(content.length)}): realce de sintaxe, minimapa e dobras desligados para manter o editor fluido.`, 'info', 6000);
+  }
+  bindLiveContent(file, model);
   model.onDidChangeContent(() => onModelEdited(path, model));
   return model;
+}
+
+/**
+ * Liga file.content ao modelo: o texto só é copiado do Monaco quando alguém lê
+ * (e só se mudou). Antes cada tecla fazia model.getValue() do arquivo inteiro.
+ */
+const liveContent = new WeakMap(); // file → modelo ligado
+function bindLiveContent(file, model) {
+  if (!file || liveContent.get(file) === model) return;
+  liveContent.set(file, model);
+  let text = file.content ?? '';
+  let version = model.getVersionId();
+  Object.defineProperty(file, 'content', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      if (liveContent.get(file) === model && !model.isDisposed() && model.getVersionId() !== version) {
+        text = model.getValue();
+        version = model.getVersionId();
+      }
+      return text;
+    },
+    set(v) {
+      text = v;
+      if (!model.isDisposed()) version = model.getVersionId();
+    },
+  });
+}
+
+/** O modelo vai embora: file.content volta a ser um valor comum com o último texto. */
+function unbindLiveContent(file, model) {
+  if (!file || liveContent.get(file) !== model) return;
+  const text = file.content;
+  liveContent.delete(file);
+  Object.defineProperty(file, 'content', { value: text, writable: true, enumerable: true, configurable: true });
+}
+
+/** Liga/desliga no Monaco os recursos pesados conforme o modelo mostrado. */
+function syncLargeFileMode(editor, model) {
+  const large = !!model?.__agzosLarge;
+  if (!!editor.__agzosLarge === large) return;
+  editor.__agzosLarge = large;
+  editor.updateOptions(large ? largeFileEditorOptions() : normalEditorOptions(State.settings.editor || {}));
 }
 
 function onModelEdited(path, model) {
   if (applyingExternal || model.isDisposed()) return;
   const file = State.files.get(path);
   if (file) {
-    file.content = model.getValue();
+    // Só redesenha as abas quando a aba passa a ficar suja (não a cada tecla).
+    const wasDirty = file.dirty;
     file.dirty = true;
-    renderTabs();
+    if (!wasDirty) renderTabs();
   }
   if (State.settings.editor?.autoSave === 'afterDelay') {
     // Captura o arquivo agora: se o usuário trocar de aba, salva ESTE arquivo
@@ -473,6 +528,7 @@ function releaseUnusedModels() {
   for (const [path, m] of models) {
     if (visible.has(m)) continue;
     models.delete(path);
+    unbindLiveContent(State.files.get(path), m);
     if (!m.isDisposed()) m.dispose();
   }
 }
@@ -668,6 +724,11 @@ export function applyEditorSettings(customSettings) {
     columnSelection: !!ed.columnSelection,
     multiCursorModifier: ed.multiCursorModifier === 'ctrlCmd' ? 'ctrlCmd' : 'alt',
   });
+  // Arquivo grande aberto: as opções acima religaram o minimapa etc. — desliga de novo.
+  for (const editor of getAllEditors()) {
+    editor.__agzosLarge = false;
+    syncLargeFileMode(editor, editor.getModel());
+  }
 }
 
 /* --------------------------------------------------------------------------

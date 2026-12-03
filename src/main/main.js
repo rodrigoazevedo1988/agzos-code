@@ -273,7 +273,7 @@ const { guardFor } = windowGuards;
 ipcMain.on('window:fileToken', (evt) => { evt.returnValue = windowGuards.tokenFor(evt.sender); });
 // onDirRead: a pasta lida entra no observador da janela (workspaces é definido logo abaixo;
 // fs:readDir só chega depois da inicialização). getFilesExclude: nomes ocultos no Explorer.
-require('./ipc/fs').register(ipcMain, {
+const fsIpc = require('./ipc/fs').register(ipcMain, {
   guardFor, shell,
   onDirRead: (sender, dir) => workspaces.watchDir(sender, dir),
   getFilesExclude: () => settingsStore?.load?.().files?.exclude,
@@ -291,6 +291,8 @@ const settingsStore = require('./ipc/settings').register(ipcMain, {
 });
 const workspaces = require('./ipc/workspace').register(ipcMain, {
   guardFor,
+  // Mudança no disco: o índice do Quick Open daquela pasta fica velho.
+  onFsChanged: (dirs) => fsIpc.invalidateFiles(dirs),
   getRecentFolders: () => settingsStore.load().recentFolders || [],
   addRecentFolder: (folderPath) => {
     const s = settingsStore.load();

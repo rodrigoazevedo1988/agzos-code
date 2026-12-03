@@ -18,16 +18,20 @@ import {
 } from './command-center-utils.js';
 import { positionPalette } from './command-center.js';
 import { mergeFolderFiles, foldersKey, workspaceRelative } from './workspace-utils.js';
+import { isRemotePath } from './remote-paths.js';
 
 const State = window.AgzosState;
 
 const QUICK_OPEN_TTL_MS = 30000;
+// Arquivos pedidos ao main por varredura (o índice local guarda até 100 mil; remoto, 20 mil).
+const QUICK_OPEN_MAX_FILES = 100000;
 
 let cachedFiles = null;
 let cachedAt = 0;
 let lastWorkspaceRoot = null;
 let inflightScan = null; // { root, gen, promise }
 let cacheGen = 0;
+let scanFresh = false; // invalidado por mudança conhecida: o main refaz o índice na próxima varredura
 let querySeq = 0; // incrementa a cada busca/abertura; resultados antigos são descartados
 let activeIndex = 0;
 let currentResults = [];
@@ -436,15 +440,7 @@ async function updateResults() {
       renderList();
       return;
     }
-    currentResults = files
-      .map((file) => ({
-        file,
-        score: Math.max(fuzzyScore(file.name, q) * 1.5, fuzzyScore(file.relativePath, q)),
-      }))
-      .filter((r) => r.score >= 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 50)
-      .map((r) => r.file);
+    currentResults = rankFiles(files, q, 50);
   }
 
   activeIndex = firstSelectableIndex();
@@ -687,10 +683,14 @@ function ensureWorkspaceFilesLoaded() {
   if (inflightScan && inflightScan.root === root && inflightScan.gen === cacheGen) return inflightScan.promise;
 
   const gen = cacheGen;
+  const opts = scanFresh ? { fresh: true } : undefined;
+  scanFresh = false;
   const promise = (async () => {
     let files;
     try {
-      files = multi ? await findFilesInFolders(State.workspaceFolders, 1500) : await window.agzos.fs.findFiles(root, 1500);
+      files = multi
+        ? await findFilesInFolders(State.workspaceFolders, QUICK_OPEN_MAX_FILES, opts)
+        : await window.agzos.fs.findFiles(root, QUICK_OPEN_MAX_FILES, opts);
     } catch (err) {
       console.error('Falha ao varrer arquivos para Quick Open:', err);
       files = [];
@@ -712,10 +712,10 @@ function ensureWorkspaceFilesLoaded() {
 }
 
 /** Quick Open em workspace com várias pastas: varre cada uma e junta (nome da pasta na frente). */
-async function findFilesInFolders(folders, max) {
+async function findFilesInFolders(folders, max, opts) {
   const per = Math.max(200, Math.ceil(max / folders.length));
   const perFolder = await Promise.all(folders.map(async (folder) => {
-    try { return { folder, files: await window.agzos.fs.findFiles(folder.path, per) }; } catch (err) {
+    try { return { folder, files: await window.agzos.fs.findFiles(folder.path, per, opts) }; } catch (err) {
       console.warn('[quick open] pasta do workspace', folder.path, err);
       return { folder, files: [] };
     }
@@ -723,7 +723,20 @@ async function findFilesInFolders(folders, max) {
   return mergeFolderFiles(perFolder, max);
 }
 
+/**
+ * Pasta local aberta: monta a lista do Quick Open em segundo plano (ocioso), para o
+ * primeiro Ctrl+P não esperar a varredura. Pasta remota fica para quando pedir.
+ */
+function prewarmQuickOpen() {
+  const folders = State.workspaceFolders?.length ? State.workspaceFolders : [{ path: State.workspaceRoot }];
+  if (!State.workspaceRoot || folders.some((f) => !f?.path || isRemotePath(f.path))) return;
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1000));
+  idle(() => { ensureWorkspaceFilesLoaded().catch(() => {}); }, { timeout: 4000 });
+}
+if (typeof window !== 'undefined') window.addEventListener('agzos:workspace-changed', prewarmQuickOpen);
+
 export function invalidateQuickOpenCache() {
+  scanFresh = true;
   cachedFiles = null;
   cachedAt = 0;
   cacheGen++;
@@ -900,6 +913,37 @@ function updateActiveVisual(list, idx) {
   Array.from(list.children).forEach((child, i) => {
     child.classList.toggle('active', i === idx);
   });
+}
+
+/**
+ * Os `limit` melhores arquivos para a consulta (já em minúsculas). Projetos grandes
+ * têm dezenas de milhares de arquivos: minúsculas guardadas no próprio item (uma vez)
+ * e só o que casa entra na ordenação.
+ */
+function rankFiles(files, q, limit) {
+  const hits = [];
+  for (const file of files) {
+    const lc = file.__lc || (file.__lc = { name: file.name.toLowerCase(), rel: String(file.relativePath || file.name).toLowerCase() });
+    const rel = fuzzyScoreLower(lc.rel, q);
+    if (rel < 0) continue; // o nome é parte do caminho: sem casar no caminho, não casa no nome
+    const score = Math.max(fuzzyScoreLower(lc.name, q) * 1.5, rel);
+    hits.push({ file, score });
+  }
+  hits.sort((a, b) => b.score - a.score);
+  return hits.slice(0, limit).map((h) => h.file);
+}
+
+function fuzzyScoreLower(text, query) {
+  let i = 0, j = 0, score = 0, lastMatch = -1;
+  while (i < text.length && j < query.length) {
+    if (text.charCodeAt(i) === query.charCodeAt(j)) {
+      score += (lastMatch === i - 1) ? 3 : 1;
+      lastMatch = i;
+      j++;
+    }
+    i++;
+  }
+  return j === query.length ? score : -1;
 }
 
 function fuzzyScore(text, query) {

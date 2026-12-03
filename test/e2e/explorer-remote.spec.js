@@ -87,7 +87,8 @@ test('Explorer remoto: pasta com 500 itens sem N+1, subpasta pré-carregada, abr
     await page.locator('.tree-node[data-path$="/big/d0"]').click();
     await expect(page.locator('.tree-node[data-path$="/big/d0/chegou.txt"]')).toBeVisible();
 
-    // Abrir arquivo: uma passada (open + fstat + read), sem STAT separado.
+    // Abrir arquivo: uma passada (open + fstat + read), sem STAT separado. Arquivo
+    // listado no Explorer dispensa o REALPATH da contenção (1.2.6).
     mark = server.sftpLog.length;
     t = Date.now();
     await page.evaluate((p) => window.AgzosEditor.openFile(p), `${rootUri}/app.js`);
@@ -96,7 +97,7 @@ test('Explorer remoto: pasta com 500 itens sem N+1, subpasta pré-carregada, abr
     // Leitura do editor = tudo até o primeiro CLOSE (depois vêm Vassoura e o poll de mudanças).
     const after = sftpOps(server, mark);
     const openOps = after.slice(0, after.indexOf('CLOSE') + 1);
-    expect([...openOps].sort()).toEqual(['CLOSE', 'FSTAT', 'OPEN', 'READ', 'REALPATH']);
+    expect([...openOps].sort()).toEqual(['CLOSE', 'FSTAT', 'OPEN', 'READ']);
 
     // Expandir todas as pastas no host: desce até src/a/b, não entra em node_modules.
     await page.locator('#btn-collapse-folders').click();

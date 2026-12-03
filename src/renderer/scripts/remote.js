@@ -8,7 +8,8 @@
  * - Escolher um host no botão `><` (ssh.js): conecta → navegador de pastas
  *   (remote-browser.js) → abrir aqui ou em nova janela. Título e status bar
  *   mostram `SSH: <host>`. "Desconectar" fecha a pasta e a conexão.
- * - Arquivos remotos abertos: mudança externa conferida por stat a cada 5 s.
+ * - Arquivos remotos abertos: mudança externa conferida por stat a cada 5 s (em paralelo;
+ *   30 s com a janela sem foco; na hora ao voltar o foco).
  */
 
 import { toast } from './toast.js';
@@ -244,24 +245,59 @@ function syncChrome() {
 }
 
 const POLL_MS = 5000;
+/** Janela sem foco: confere bem menos (a volta do foco confere na hora). */
+const POLL_BLURRED_MS = 30_000;
+const POLL_PARALLEL = 16;
 const baselines = new Map(); // caminho → mtime visto no host
+let polling = null;
+let lastPoll = 0;
 
 async function statOf(p) {
   try { return await window.agzos.fs.stat(p); } catch { return null; }
 }
 
+/**
+ * Confere mudança externa nos arquivos remotos abertos. Os stats saem em paralelo
+ * (limitado) — antes iam um por vez, e com 10 abas a 80 ms de latência eram
+ * ~1,6 s de requisições em fila na mesma sessão SFTP, a cada 5 s. O ativo vai primeiro.
+ * Base do primeiro stat: o mtime lido ao abrir (mudança nos primeiros 5 s não se perde).
+ */
 async function pollExternalChanges() {
-  const paths = [...State.files.keys()].filter(isRemotePath);
-  for (const key of [...baselines.keys()]) if (!State.files.has(key)) baselines.delete(key);
-  for (const p of paths) {
-    const st = await statOf(p);
-    if (!st) continue;
-    const prev = baselines.get(p);
-    baselines.set(p, st.mtime);
-    if (prev === undefined || prev === st.mtime) continue;
+  if (polling) return polling;
+  polling = (async () => {
+    lastPoll = Date.now();
+    for (const key of [...baselines.keys()]) if (!State.files.has(key)) baselines.delete(key);
+    const active = State.activePath;
+    const paths = [...State.files.keys()].filter(isRemotePath)
+      .sort((a, b) => (b === active) - (a === active));
+    const changed = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length) {
+        const p = paths[next++];
+        const st = await statOf(p);
+        if (!st) continue;
+        const file = State.files.get(p);
+        let prev = baselines.get(p);
+        if (prev === undefined && file && !file.dirty && file.mtime > 0) prev = file.mtime;
+        baselines.set(p, st.mtime);
+        if (prev === undefined || prev === st.mtime) continue;
+        changed.push(p);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POLL_PARALLEL, paths.length) }, worker));
+    if (!changed.length) return;
     const ed = await import('./editor.js');
-    await ed.handleExternalChange(p);
-  }
+    for (const p of changed) await ed.handleExternalChange(p);
+  })();
+  try { return await polling; } finally { polling = null; }
+}
+
+function pollTick() {
+  if (document.hidden) return;
+  const focused = typeof document.hasFocus !== 'function' || document.hasFocus();
+  if (!focused && Date.now() - lastPoll < POLL_BLURRED_MS) return;
+  pollExternalChanges().catch(() => {});
 }
 
 export function setupRemote() {
@@ -278,7 +314,11 @@ export function setupRemote() {
     const st = await statOf(p);
     if (st) baselines.set(p, st.mtime);
   });
-  setInterval(() => { pollExternalChanges().catch(() => {}); }, POLL_MS);
+  setInterval(pollTick, POLL_MS);
+  // Voltou para a janela (ex.: editou no terminal do host): confere já.
+  window.addEventListener('focus', () => {
+    if (Date.now() - lastPoll > 1000) pollExternalChanges().catch(() => {});
+  });
   window.AgzosRemote = {
     connect: connectRemote,
     openFolder: openRemoteFolder,
