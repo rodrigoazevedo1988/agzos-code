@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld('agzos', {
       ipcRenderer.on('fs:changed', handler);
       return () => ipcRenderer.removeListener('fs:changed', handler);
     },
-    findFiles: (p, maxResults) => ipcRenderer.invoke('fs:findFiles', p, maxResults),
+    findFiles: (p, maxResults, opts) => ipcRenderer.invoke('fs:findFiles', p, maxResults, opts),
     readFile: (p, opts) => ipcRenderer.invoke('fs:readFile', p, opts),
     readBinary: (p) => ipcRenderer.invoke('fs:readBinary', p),
     writeFile: (p, c) => ipcRenderer.invoke('fs:writeFile', p, c),

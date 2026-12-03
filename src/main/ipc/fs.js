@@ -15,6 +15,7 @@ const os = require('os');
 const { guardResolver } = require('../lib/window-guards');
 const { providerFor, isRemote } = require('../workspace/provider-for');
 const remoteSearch = require('../remote/search');
+const { createFileIndex } = require('../lib/file-index');
 
 // Heurística de binário (como git/VS Code): byte NUL nos primeiros 8 KB.
 async function looksBinary(filePath) {
@@ -29,6 +30,9 @@ async function looksBinary(filePath) {
 }
 
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
+// Texto local: até 50 MB (acima de 2 MB o editor abre no modo arquivo grande).
+// Remoto continua em 5 MB (cada leitura atravessa a conexão SSH).
+const MAX_LOCAL_TEXT_BYTES = 50 * 1024 * 1024;
 
 /**
  * Tipo real da entrada. Links simbólicos, junctions do Windows e placeholders de
@@ -58,6 +62,8 @@ async function looksBinaryRemote(prov, p) {
 }
 
 const LOCAL_ONLY = 'Indisponível em pasta remota.';
+// Quick Open local: arquivos devolvidos por consulta (o índice guarda até 100 mil).
+const MAX_FIND_FILES = 100000;
 
 // Pastas pesadas fora do Quick Open (o Explorer continua mostrando).
 const QUICK_OPEN_IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.cache', 'coverage', '.idea']);
@@ -76,6 +82,9 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
   };
   // Guard da janela que pediu (várias janelas: lib/window-guards.js).
   const guardOf = guardResolver({ guard, guardFor });
+  const fileIndex = createFileIndex({ scanOptions: { ignoredDirs: QUICK_OPEN_IGNORED_DIRS, maxFiles: MAX_FIND_FILES } });
+  // Escritas do próprio app tornam o índice do Quick Open velho na hora.
+  const touched = (...paths) => { try { fileIndex.invalidate(paths.filter((p) => p && !isRemote(p))); } catch { /* índice é cache */ } };
   ipcMain.handle('fs:readDir', async (evt, dirPath) => {
     if (!dirPath) throw new Error('dirPath required');
     const real = guardOf(evt?.sender).assertAllowed(dirPath);
@@ -121,8 +130,8 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     if (detect && stat.isFile() && await looksBinary(filePath)) {
       return { binary: true, size: stat.size, mtime: stat.mtimeMs };
     }
-    if (stat.size > 5 * 1024 * 1024) {
-      throw new Error('Arquivo muito grande (>5MB). Abra pelo terminal.');
+    if (stat.size > MAX_LOCAL_TEXT_BYTES) {
+      throw new Error(`Arquivo muito grande (>${MAX_LOCAL_TEXT_BYTES / 1024 / 1024}MB). Abra pelo terminal.`);
     }
     const content = await fsp.readFile(filePath, 'utf-8');
     const result = { content, size: stat.size, mtime: stat.mtimeMs };
@@ -177,7 +186,10 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     if (!filePath) throw new Error('filePath required');
     const real = guardOf(evt?.sender).assertAllowed(filePath);
     if (isRemote(real)) { await providerFor(real, evt?.sender).writeFile(real, String(content ?? '')); return true; }
+    // Só arquivo novo muda a lista do Quick Open (salvar um existente, não).
+    const isNew = !(await fsp.access(filePath).then(() => true, () => false));
     await fsp.writeFile(filePath, content, 'utf-8');
+    if (isNew) touched(filePath);
     return true;
   });
 
@@ -185,6 +197,7 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     const real = guardOf(evt?.sender).assertAllowed(dirPath);
     if (isRemote(real)) { await providerFor(real, evt?.sender).mkdir(real); return true; }
     await fsp.mkdir(dirPath, { recursive: true });
+    touched(dirPath);
     return true;
   });
 
@@ -223,6 +236,7 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
       return true;
     }
     await fsp.rm(p, { recursive: true, force: true });
+    touched(p);
     return true;
   });
 
@@ -237,52 +251,25 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
       return true;
     }
     await fsp.rename(oldP, newP);
+    touched(oldP, newP);
     return true;
   });
 
-  ipcMain.handle('fs:findFiles', async (evt, dirPath, maxResultsArg = 1000) => {
+  // Quick Open local: índice por raiz (lib/file-index.js), reconstruído quando o disco muda.
+  // opts.fresh: o renderer sabe de uma mudança (criou/renomeou/recarregou): refaz o índice.
+  ipcMain.handle('fs:findFiles', async (evt, dirPath, maxResultsArg = 1000, opts = null) => {
     if (!dirPath) return [];
     // Varre o caminho real validado pelo guard (não o dirPath cru do renderer).
     const rootDir = guardOf(evt?.sender).assertAllowed(dirPath);
     if (isRemote(rootDir)) return findFilesRemote(rootDir, maxResultsArg, evt?.sender);
-    const maxResults = Math.min(Math.max(Number(maxResultsArg) || 1000, 1), 5000);
-
-    const results = [];
-    const ignoredDirs = QUICK_OPEN_IGNORED_DIRS;
-    const excluded = excluderOf();
-
-    async function scan(currentDir, relativePrefix = '', depth = 0) {
-      if (depth > 12 || results.length >= maxResults) return;
-      let entries;
-      try {
-        entries = await fsp.readdir(currentDir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-
-      for (const entry of entries) {
-        if (results.length >= maxResults) break;
-        if (excluded(entry.name)) continue;
-
-        const relPath = relativePrefix ? `${relativePrefix}/${entry.name}` : entry.name;
-        const fullPath = path.join(currentDir, entry.name);
-
-        if (entry.isDirectory()) {
-          if (!ignoredDirs.has(entry.name)) {
-            await scan(fullPath, relPath, depth + 1);
-          }
-        } else if (entry.isFile()) {
-          results.push({
-            name: entry.name,
-            path: fullPath,
-            relativePath: relPath,
-          });
-        }
-      }
-    }
-
-    await scan(rootDir || dirPath);
-    return results;
+    const maxResults = Math.min(Math.max(Number(maxResultsArg) || 1000, 1), MAX_FIND_FILES);
+    if (opts && opts.fresh) fileIndex.invalidate(rootDir);
+    const list = normalizeFilesExclude(getFilesExclude());
+    const files = await fileIndex.list(rootDir, {
+      excluded: (name) => isExcludedName(name, list),
+      excludeKey: JSON.stringify(list),
+    });
+    return files.length > maxResults ? files.slice(0, maxResults) : files;
   });
 
   ipcMain.handle('fs:homeDir', () => os.homedir());
@@ -316,6 +303,9 @@ function register(ipcMain, { guard, guardFor, shell, onDirRead, getFilesExclude 
     const hits = remoteSearch.parseSearchOutput(res.stdout, max).map((h) => ({ file: prov.join(root, h.rel), line: h.line, text: h.text }));
     return { hits };
   });
+
+  // main.js liga o observador de arquivos aqui (pastas que mudaram no disco).
+  return { invalidateFiles: (paths) => touched(...[].concat(paths || [])) };
 }
 
 module.exports = { register };

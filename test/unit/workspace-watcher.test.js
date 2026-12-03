@@ -143,3 +143,20 @@ test('macOS/Windows: watchDir não cria observadores extras (recursive nativo)',
   assert.equal(w.watchDir(1, path.join(R, 'src')), true);
   assert.equal(f.made.length, 1);
 });
+
+test('separa mudanças estruturais (rename) das de conteúdo (change)', async () => {
+  const { made, watchImpl } = fakeWatch();
+  const sent = [];
+  const w = createWorkspaceWatcher({ watchImpl, platform: 'darwin', debounceMs: 10, send: (id, dirs, info) => sent.push([dirs, info]) });
+  w.watch(1, '/p');
+  made[0].emit('change', 'change', path.join('src', 'a.js'));
+  made[0].emit('change', 'rename', path.join('lib', 'novo.js'));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0][0].sort(), [path.join('/p', 'lib'), path.join('/p', 'src')].sort());
+  assert.deepEqual(sent[0][1].structural, [path.join('/p', 'lib')]);
+  // Só conteúdo: structural vazio (o índice do Quick Open não é refeito por um salvar).
+  made[0].emit('change', 'change', path.join('src', 'a.js'));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(sent[1][1].structural, []);
+});
